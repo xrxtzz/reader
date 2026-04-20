@@ -1,0 +1,21 @@
+version: "3.8"
+services:
+  reader:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: xrxtzz_reader
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config:/config
+      - ./data:/data
+      - /path/to/books:/books:ro
+      - /path/to/manga:/manga:ro
+      - /path/to/papers:/papers:ro
+    environment:
+      - READER_JWT_SECRET=change-me-to-a-random-string
+      - READER_ADMIN_USER=admin
+      - READER_ADMIN_PASS=changeme
+    restart: unless-stopped
+    mem_limit: 512m

@@ -1,0 +1,634 @@
+package scanner
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/xrxtzz/reader/internal/db"
+	"github.com/xrxtzz/reader/internal/metadata"
+	"github.com/xrxtzz/reader/internal/model"
+	"github.com/xrxtzz/reader/internal/search"
+)
+
+var (
+	bookExtensions  = map[string]string{".epub": "epub", ".pdf": "pdf", ".mobi": "mobi", ".txt": "txt"}
+	imageExtensions = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true, ".bmp": true}
+	numberRegex     = regexp.MustCompile(`(\d+(?:\.\d+)?)`)
+	doiRegex        = regexp.MustCompile(`10\.\d{4,}/[^\s"<>]+`)
+	isbnRegex       = regexp.MustCompile(`(?:ISBN[-: ]?(?:13|10)?[-: ]?)?(97[89][-\s]?\d[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d)`)
+)
+
+type metadataFetcher interface {
+	FetchBookMetadata(ctx context.Context, isbn, title string) (*metadata.BookMetadata, error)
+	FetchMangaMetadata(ctx context.Context, title, bangumiID, mangadexID string) (*metadata.MangaMetadata, error)
+	FetchPaperMetadata(ctx context.Context, doi, title string) (*metadata.PaperMetadata, error)
+}
+
+type Scanner struct {
+	db            *sql.DB
+	log           *slog.Logger
+	search        *search.Index
+	metaSvc       metadataFetcher
+	autoFetchMeta bool
+}
+
+func New(db *sql.DB, logger *slog.Logger, searchIdx *search.Index) *Scanner {
+	return &Scanner{db: db, log: logger, search: searchIdx}
+}
+
+func (s *Scanner) SetMetadataService(svc metadataFetcher, autoFetch bool) {
+	s.metaSvc = svc
+	s.autoFetchMeta = autoFetch
+}
+
+func (s *Scanner) ScanLibrary(lib model.Library) error {
+	s.log.Info("starting scan", "library", lib.Name, "type", lib.Type, "path", lib.Path)
+	start := time.Now()
+
+	var err error
+	switch lib.Type {
+	case model.LibraryTypeBook:
+		err = s.scanBooks(lib)
+	case model.LibraryTypeManga:
+		err = s.scanManga(lib)
+	case model.LibraryTypePaper:
+		err = s.scanPapers(lib)
+	default:
+		err = fmt.Errorf("unknown library type: %s", lib.Type)
+	}
+
+	if err != nil {
+		s.log.Error("scan failed", "library", lib.Name, "error", err)
+		return err
+	}
+
+	s.log.Info("scan completed", "library", lib.Name, "duration", time.Since(start))
+	return nil
+}
+
+func (s *Scanner) scanBooks(lib model.Library) error {
+	var count int
+	err := filepath.WalkDir(lib.Path, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil // skip inaccessible files
+		}
+		if d.IsDir() {
+			return nil
+		}
+
+		ext := strings.ToLower(filepath.Ext(path))
+		format, ok := bookExtensions[ext]
+		if !ok {
+			return nil
+		}
+
+		// Check if already exists
+		var exists bool
+		s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM books WHERE file_path = ?)", path).Scan(&exists)
+		if exists {
+			return nil
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+
+		hash, err := fileHash(path)
+		if err != nil {
+			s.log.Warn("hash failed", "path", path, "error", err)
+			hash = ""
+		}
+
+		title := strings.TrimSuffix(filepath.Base(path), ext)
+
+		var isbn, author string
+		if format == "epub" {
+			isbn, author = extractEpubMetadata(path)
+			if isbn != "" {
+				s.log.Info("extracted ISBN from EPUB", "path", path, "isbn", isbn)
+			}
+		}
+
+		now := db.Now()
+		book := model.Book{
+			ID:        uuid.New().String(),
+			LibraryID: lib.ID,
+			Title:     title,
+			Author:    author,
+			ISBN:      isbn,
+			Format:    format,
+			FilePath:  path,
+			FileSize:  info.Size(),
+			FileHash:  hash,
+			AddedAt:   db.NowTime(),
+			UpdatedAt: db.NowTime(),
+		}
+
+		_, err = s.db.Exec(
+			`INSERT INTO books (id, library_id, title, author, isbn, format, file_path, file_size, file_hash, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			book.ID, book.LibraryID, book.Title, book.Author, book.ISBN, book.Format, book.FilePath, book.FileSize, book.FileHash, now, now,
+		)
+		if err != nil {
+			s.log.Warn("insert book failed", "path", path, "error", err)
+			return nil
+		}
+
+		if s.search != nil {
+			s.search.IndexDoc(search.SearchDoc{
+				ID:     book.ID,
+				Type:   search.DocTypeBook,
+				Title:  book.Title,
+				Author: book.Author,
+				ISBN:   book.ISBN,
+			})
+		}
+
+		if s.autoFetchMeta && s.metaSvc != nil && (isbn != "" || title != "") {
+			go s.fetchBookMetadataAsync(book.ID, isbn, title)
+		}
+
+		count++
+		return nil
+	})
+
+	s.log.Info("book scan done", "new_books", count)
+	return err
+}
+
+func (s *Scanner) fetchBookMetadataAsync(bookID, isbn, title string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	meta, err := s.metaSvc.FetchBookMetadata(ctx, isbn, title)
+	if err != nil || meta == nil {
+		return
+	}
+	s.log.Info("auto-fetched book metadata", "book", bookID, "source", meta.Source, "title", meta.Title)
+	s.db.Exec(`UPDATE books SET
+		title = CASE WHEN ? != '' THEN ? ELSE title END,
+		author = CASE WHEN ? != '' THEN ? ELSE author END,
+		publisher = CASE WHEN ? != '' THEN ? ELSE publisher END,
+		description = CASE WHEN ? != '' THEN ? ELSE description END,
+		metadata_source = ?, updated_at = ? WHERE id = ? AND metadata_locked = 0`,
+		meta.Title, meta.Title,
+		meta.Author, meta.Author,
+		meta.Publisher, meta.Publisher,
+		meta.Description, meta.Description,
+		meta.Source, db.Now(), bookID,
+	)
+}
+
+func (s *Scanner) scanManga(lib model.Library) error {
+	entries, err := os.ReadDir(lib.Path)
+	if err != nil {
+		return fmt.Errorf("read manga root: %w", err)
+	}
+
+	var seriesCount, chapterCount int
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		seriesPath := filepath.Join(lib.Path, entry.Name())
+		seriesName := entry.Name()
+		isNew := false
+
+		var seriesID string
+		err := s.db.QueryRow("SELECT id FROM manga_series WHERE library_id = ? AND title = ?", lib.ID, seriesName).Scan(&seriesID)
+		if err == sql.ErrNoRows {
+			seriesID = uuid.New().String()
+			mangaNow := db.Now()
+			_, err = s.db.Exec(
+				"INSERT INTO manga_series (id, library_id, title, added_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				seriesID, lib.ID, seriesName, mangaNow, mangaNow,
+			)
+			if err != nil {
+				s.log.Warn("insert manga series failed", "title", seriesName, "error", err)
+				continue
+			}
+			seriesCount++
+			isNew = true
+
+			if s.search != nil {
+				s.search.IndexDoc(search.SearchDoc{
+					ID:    seriesID,
+					Type:  search.DocTypeManga,
+					Title: seriesName,
+				})
+			}
+		} else if err != nil {
+			continue
+		}
+
+		// Scan chapters inside series directory
+		chapterEntries, err := os.ReadDir(seriesPath)
+		if err != nil {
+			continue
+		}
+
+		for _, ce := range chapterEntries {
+			chapterPath := filepath.Join(seriesPath, ce.Name())
+			var sourceType string
+			var pageCount int
+
+			if ce.IsDir() {
+				// Directory mode: check if it contains images
+				pages := listImageFiles(chapterPath)
+				if len(pages) == 0 {
+					continue
+				}
+				sourceType = "directory"
+				pageCount = len(pages)
+			} else {
+				ext := strings.ToLower(filepath.Ext(ce.Name()))
+				if ext != ".zip" && ext != ".cbz" {
+					continue
+				}
+				sourceType = "zip"
+				// Count pages later on first read
+			}
+
+			// Check if chapter already exists
+			var exists bool
+			s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM manga_chapters WHERE source_path = ?)", chapterPath).Scan(&exists)
+			if exists {
+				continue
+			}
+
+			chapterNum := extractNumber(ce.Name())
+			var fileSize int64
+			if info, err := ce.Info(); err == nil {
+				fileSize = info.Size()
+			}
+
+			chapterID := uuid.New().String()
+			_, err := s.db.Exec(
+				"INSERT INTO manga_chapters (id, series_id, title, chapter_number, source_type, source_path, page_count, file_size, sort_order, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				chapterID, seriesID, ce.Name(), chapterNum, sourceType, chapterPath, pageCount, fileSize, int(chapterNum*1000), db.Now(),
+			)
+			if err != nil {
+				s.log.Warn("insert manga chapter failed", "path", chapterPath, "error", err)
+				continue
+			}
+			chapterCount++
+		}
+
+		// Set series cover from first chapter's first image
+		s.setMangaSeriesCover(seriesID)
+
+		if isNew && s.autoFetchMeta && s.metaSvc != nil {
+			go s.fetchMangaMetadataAsync(seriesID, seriesName)
+		}
+	}
+
+	s.log.Info("manga scan done", "new_series", seriesCount, "new_chapters", chapterCount)
+	return nil
+}
+
+func (s *Scanner) fetchMangaMetadataAsync(seriesID, title string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	meta, err := s.metaSvc.FetchMangaMetadata(ctx, title, "", "")
+	if err != nil || meta == nil {
+		return
+	}
+	s.log.Info("auto-fetched manga metadata", "series", seriesID, "source", meta.Source, "title", meta.Title)
+	s.db.Exec(`UPDATE manga_series SET
+		title = CASE WHEN ? != '' THEN ? ELSE title END,
+		title_original = CASE WHEN ? != '' THEN ? ELSE title_original END,
+		author = CASE WHEN ? != '' THEN ? ELSE author END,
+		artist = CASE WHEN ? != '' THEN ? ELSE artist END,
+		description = CASE WHEN ? != '' THEN ? ELSE description END,
+		status = CASE WHEN ? != '' THEN ? ELSE status END,
+		metadata_source = ?, updated_at = ? WHERE id = ? AND metadata_locked = 0`,
+		meta.Title, meta.Title,
+		meta.TitleOriginal, meta.TitleOriginal,
+		meta.Author, meta.Author,
+		meta.Artist, meta.Artist,
+		meta.Description, meta.Description,
+		meta.Status, meta.Status,
+		meta.Source, db.Now(), seriesID,
+	)
+}
+
+func (s *Scanner) scanPapers(lib model.Library) error {
+	var count int
+	err := filepath.WalkDir(lib.Path, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+
+		ext := strings.ToLower(filepath.Ext(path))
+		if ext != ".pdf" {
+			return nil
+		}
+
+		var exists bool
+		s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM papers WHERE file_path = ?)", path).Scan(&exists)
+		if exists {
+			return nil
+		}
+
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+
+		hash, err := fileHash(path)
+		if err != nil {
+			hash = ""
+		}
+
+		title := strings.TrimSuffix(filepath.Base(path), ext)
+
+		doi := extractDOI(path)
+
+		paperID := uuid.New().String()
+		paperNow := db.Now()
+		_, err = s.db.Exec(
+			"INSERT INTO papers (id, library_id, title, doi, file_path, file_size, file_hash, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			paperID, lib.ID, title, doi, path, info.Size(), hash, paperNow, paperNow,
+		)
+		if err != nil {
+			s.log.Warn("insert paper failed", "path", path, "error", err)
+			return nil
+		}
+
+		if s.search != nil {
+			s.search.IndexDoc(search.SearchDoc{
+				ID:    paperID,
+				Type:  search.DocTypePaper,
+				Title: title,
+				DOI:   doi,
+			})
+		}
+
+		if s.autoFetchMeta && s.metaSvc != nil && (doi != "" || title != "") {
+			go s.fetchPaperMetadataAsync(paperID, doi, title)
+		}
+
+		count++
+		return nil
+	})
+
+	s.log.Info("paper scan done", "new_papers", count)
+	return err
+}
+
+func (s *Scanner) fetchPaperMetadataAsync(paperID, doi, title string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	meta, err := s.metaSvc.FetchPaperMetadata(ctx, doi, title)
+	if err != nil || meta == nil {
+		return
+	}
+	s.log.Info("auto-fetched paper metadata", "paper", paperID, "source", meta.Source, "title", meta.Title)
+	s.db.Exec(`UPDATE papers SET
+		title = CASE WHEN ? != '' THEN ? ELSE title END,
+		abstract = CASE WHEN ? != '' THEN ? ELSE abstract END,
+		doi = CASE WHEN ? != '' THEN ? ELSE doi END,
+		arxiv_id = CASE WHEN ? != '' THEN ? ELSE arxiv_id END,
+		year = CASE WHEN ? > 0 THEN ? ELSE year END,
+		venue = CASE WHEN ? != '' THEN ? ELSE venue END,
+		metadata_source = ?, updated_at = ? WHERE id = ? AND metadata_locked = 0`,
+		meta.Title, meta.Title,
+		meta.Abstract, meta.Abstract,
+		meta.DOI, meta.DOI,
+		meta.ArxivID, meta.ArxivID,
+		meta.Year, meta.Year,
+		meta.Venue, meta.Venue,
+		meta.Source, db.Now(), paperID,
+	)
+
+	if len(meta.Authors) > 0 {
+		for i, a := range meta.Authors {
+			s.db.Exec("INSERT OR IGNORE INTO paper_authors (id, paper_id, name, affiliation, position) VALUES (?, ?, ?, ?, ?)",
+				uuid.New().String(), paperID, a.Name, a.Affiliation, i)
+		}
+	}
+}
+
+func (s *Scanner) setMangaSeriesCover(seriesID string) {
+	var existingCover sql.NullString
+	s.db.QueryRow("SELECT cover_path FROM manga_series WHERE id = ?", seriesID).Scan(&existingCover)
+	if existingCover.Valid && existingCover.String != "" {
+		if _, err := os.Stat(existingCover.String); err == nil {
+			return
+		}
+	}
+
+	var sourceType, sourcePath string
+	err := s.db.QueryRow(
+		"SELECT source_type, source_path FROM manga_chapters WHERE series_id = ? ORDER BY sort_order ASC LIMIT 1",
+		seriesID,
+	).Scan(&sourceType, &sourcePath)
+	if err != nil {
+		return
+	}
+
+	var coverPath string
+	if sourceType == "directory" {
+		images := listImageFiles(sourcePath)
+		if len(images) > 0 {
+			coverPath = filepath.Join(sourcePath, images[0])
+		}
+	} else if sourceType == "zip" {
+		coverPath = extractFirstZipImage(sourcePath, seriesID)
+	}
+
+	if coverPath != "" {
+		s.db.Exec("UPDATE manga_series SET cover_path = ? WHERE id = ?", coverPath, seriesID)
+		s.log.Info("set manga cover", "series", seriesID, "cover", coverPath)
+	}
+}
+
+func extractFirstZipImage(zipPath, seriesID string) string {
+	imageExts := map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return ""
+	}
+	defer zr.Close()
+
+	var names []string
+	for _, f := range zr.File {
+		ext := strings.ToLower(filepath.Ext(f.Name))
+		if imageExts[ext] && !strings.HasPrefix(filepath.Base(f.Name), ".") {
+			names = append(names, f.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+
+	for _, f := range zr.File {
+		if f.Name != names[0] {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return ""
+		}
+		defer rc.Close()
+
+		tmpDir := os.TempDir()
+		ext := filepath.Ext(f.Name)
+		outPath := filepath.Join(tmpDir, "manga_cover_"+seriesID+ext)
+
+		out, err := os.Create(outPath)
+		if err != nil {
+			return ""
+		}
+		io.Copy(out, rc)
+		out.Close()
+		return outPath
+	}
+	return ""
+}
+
+func fileHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func extractNumber(name string) float64 {
+	matches := numberRegex.FindAllString(name, -1)
+	if len(matches) == 0 {
+		return 0
+	}
+	// Use the first number found
+	n, err := strconv.ParseFloat(matches[0], 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func listImageFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var images []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if imageExtensions[ext] {
+			images = append(images, e.Name())
+		}
+	}
+	sort.Strings(images)
+	return images
+}
+
+// extractDOI tries to find a DOI in the filename and the first 64KB of the PDF.
+func extractDOI(pdfPath string) string {
+	// Try filename first
+	if m := doiRegex.FindString(filepath.Base(pdfPath)); m != "" {
+		return strings.TrimRight(m, ".,;)")
+	}
+
+	f, err := os.Open(pdfPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	buf := make([]byte, 64*1024)
+	n, _ := f.Read(buf)
+	if m := doiRegex.FindString(string(buf[:n])); m != "" {
+		return strings.TrimRight(m, ".,;)")
+	}
+	return ""
+}
+
+// extractEpubMetadata reads the OPF metadata from an EPUB to get ISBN and author.
+func extractEpubMetadata(epubPath string) (isbn, author string) {
+	zr, err := zip.OpenReader(epubPath)
+	if err != nil {
+		return "", ""
+	}
+	defer zr.Close()
+
+	for _, f := range zr.File {
+		name := strings.ToLower(f.Name)
+		if !strings.HasSuffix(name, ".opf") && !strings.HasSuffix(name, "content.opf") {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			continue
+		}
+		content := string(data)
+
+		// Extract ISBN from <dc:identifier> elements
+		if m := isbnRegex.FindString(content); m != "" {
+			isbn = strings.ReplaceAll(m, "-", "")
+			isbn = strings.ReplaceAll(isbn, " ", "")
+			// Keep only digits
+			clean := ""
+			for _, c := range isbn {
+				if c >= '0' && c <= '9' {
+					clean += string(c)
+				}
+			}
+			if len(clean) == 10 || len(clean) == 13 {
+				isbn = clean
+			} else {
+				isbn = ""
+			}
+		}
+
+		// Extract author from <dc:creator> element
+		creatorStart := strings.Index(content, "<dc:creator")
+		if creatorStart >= 0 {
+			tagEnd := strings.Index(content[creatorStart:], ">")
+			if tagEnd >= 0 {
+				closeTag := strings.Index(content[creatorStart+tagEnd:], "</dc:creator>")
+				if closeTag >= 0 {
+					author = content[creatorStart+tagEnd+1 : creatorStart+tagEnd+closeTag]
+					author = strings.TrimSpace(author)
+				}
+			}
+		}
+
+		break
+	}
+	return isbn, author
+}
