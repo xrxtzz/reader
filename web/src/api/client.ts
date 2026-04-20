@@ -100,9 +100,10 @@ export function clearTokens() {
 export type LibraryType = 'book' | 'manga' | 'paper';
 export type ImportPolicy = 'reference' | 'copy' | 'move' | 'hardlink';
 export type UserRole = 'admin' | 'user';
-export type JobType = 'scan';
+export type JobType = 'scan' | 'metadata_refresh';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export type SearchResultType = 'book' | 'manga' | 'paper';
+export type LibrarySourceStatus = 'available' | 'missing' | 'invalid' | 'inaccessible';
 
 export interface Library {
   id: string;
@@ -118,6 +119,10 @@ export interface Library {
 export interface LibrarySource {
   path: string;
   exists: boolean;
+  is_directory: boolean;
+  accessible: boolean;
+  status: LibrarySourceStatus;
+  error?: string;
 }
 
 export interface LibraryDirectoryListing {
@@ -137,6 +142,22 @@ export interface Job {
   message?: string;
   created_at: string;
   updated_at: string;
+}
+
+export type JobListResponse = Job[];
+
+export interface JobAck {
+  status: 'queued' | 'accepted';
+  job_id?: string;
+  resource_id?: string;
+}
+
+export interface ScanLibraryAck extends JobAck {
+  resource_id: string;
+}
+
+export interface MetadataRefreshAck extends JobAck {
+  resource_id: string;
 }
 
 export interface PaginatedResponse<T> {
@@ -246,7 +267,7 @@ export const api = {
     request<Library>('/libraries', { method: 'POST', body: JSON.stringify(data) }),
   deleteLibrary: (id: string) => request<void>(`/libraries/${id}`, { method: 'DELETE' }),
   scanLibrary: (id: string) =>
-    request<{ status: string; job_id: string; resource_id: string }>(`/libraries/${id}/scan`, { method: 'POST' }),
+    request<ScanLibraryAck>(`/libraries/${id}/scan`, { method: 'POST' }),
 
   getJobs: (params?: { type?: JobType; status?: JobStatus; libraryId?: string }) => {
     const qs = new URLSearchParams();
@@ -254,7 +275,7 @@ export const api = {
     if (params?.status) qs.set('status', params.status);
     if (params?.libraryId) qs.set('library_id', params.libraryId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<Job[]>(`/jobs${suffix}`);
+    return request<JobListResponse>(`/jobs${suffix}`);
   },
 
   getBooks: (params?: { library?: string; page?: number; limit?: number; search?: string; format?: string; author?: string }) => {

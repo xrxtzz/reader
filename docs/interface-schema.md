@@ -278,7 +278,21 @@ interface ScanLibraryAck extends JobAck {
 }
 ```
 
-### 6.5 LibraryStorageConfig
+### 6.5 MetadataRefreshAck
+
+```ts
+interface MetadataRefreshAck extends JobAck {
+  resource_id: ID
+}
+```
+
+### 6.6 JobListResponse
+
+```ts
+type JobListResponse = JobState[]
+```
+
+### 6.7 LibraryStorageConfig
 
 只建议 admin / ops 使用：
 
@@ -292,7 +306,7 @@ interface LibraryStorageConfig {
 }
 ```
 
-### 6.6 IngestionSource
+### 6.8 IngestionSource
 
 ```ts
 interface IngestionSource {
@@ -306,7 +320,38 @@ interface IngestionSource {
 }
 ```
 
-### 6.7 UploadSessionRequest
+### 6.9 LibrarySourceHealth
+
+用于 admin / ops 查看已配置 media roots 的运行状态：
+
+```ts
+interface LibrarySourceHealth {
+  path: string // container-visible absolute path
+  exists: boolean
+  is_directory: boolean
+  accessible: boolean
+  status: 'available' | 'missing' | 'invalid' | 'inaccessible'
+  error?: string
+}
+```
+
+### 6.10 LibraryPathConflict
+
+用于 library create / update 在路径冲突时返回可诊断信息：
+
+```ts
+interface LibraryPathConflict {
+  error: string
+  conflict: {
+    id: ID
+    name: string
+    type: LibraryType
+    path: string
+  }
+}
+```
+
+### 6.11 UploadSessionRequest
 
 ```ts
 interface UploadSessionRequest {
@@ -317,7 +362,7 @@ interface UploadSessionRequest {
 }
 ```
 
-### 6.8 UploadSessionAck
+### 6.12 UploadSessionAck
 
 ```ts
 interface UploadSessionAck extends JobAck {
@@ -326,7 +371,7 @@ interface UploadSessionAck extends JobAck {
 }
 ```
 
-### 6.9 JobState
+### 6.13 JobState
 
 ```ts
 interface JobState {

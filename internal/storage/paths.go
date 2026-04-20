@@ -78,3 +78,9 @@ func IsWithinRoot(path, root string) bool {
 	}
 	return !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
+
+func PathsOverlap(pathA, pathB string) bool {
+	cleanA := filepath.Clean(pathA)
+	cleanB := filepath.Clean(pathB)
+	return IsWithinRoot(cleanA, cleanB) || IsWithinRoot(cleanB, cleanA)
+}

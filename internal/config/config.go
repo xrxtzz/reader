@@ -92,7 +92,16 @@ func Default() *Config {
 			Workers:  2,
 		},
 		Metadata: MetadataConfig{
-			Providers: []string{"douban", "google_books", "open_library"},
+			Providers: []string{
+				"google_books",
+				"open_library",
+				"douban",
+				"crossref",
+				"semantic_scholar",
+				"arxiv",
+				"bangumi",
+				"mangadex",
+			},
 			Douban:    DoubanConfig{RateLimit: 2 * time.Second},
 			AutoFetch: true,
 		},
@@ -132,6 +141,9 @@ func Load(path string) (*Config, error) {
 	}
 	if v := os.Getenv("READER_DB_PATH"); v != "" {
 		cfg.Database.Path = v
+	}
+	if v := os.Getenv("READER_METADATA_PROVIDERS"); v != "" {
+		cfg.Metadata.Providers = splitCSV(v)
 	}
 	if v := os.Getenv("READER_JWT_SECRET"); v != "" {
 		cfg.Auth.JWTSecret = v

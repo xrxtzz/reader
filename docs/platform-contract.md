@@ -332,7 +332,8 @@
 - normalize / derivative / indexing job
 - metadata refresh request / job
 
-当前实现还基本停留在 ack 层，目标上应升级为正式 job 模型。
+当前实现已经有一层基础 job 模型，至少覆盖手动 scan 和手动 metadata refresh。
+上传 / 导入 / 派生处理 / 自动扫描仍未完全并入同一套 operations 视图，后续要继续收敛。
 
 ---
 

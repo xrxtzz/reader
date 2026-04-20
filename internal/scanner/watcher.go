@@ -11,18 +11,19 @@ import (
 )
 
 type Watcher struct {
-	db      *sql.DB
-	scanner *Scanner
-	log     *slog.Logger
-	watcher *fsnotify.Watcher
+	db        *sql.DB
+	scanner   *Scanner
+	jobRunner *ScanJobRunner
+	log       *slog.Logger
+	watcher   *fsnotify.Watcher
 }
 
-func NewWatcher(db *sql.DB, sc *Scanner, logger *slog.Logger) (*Watcher, error) {
+func NewWatcher(db *sql.DB, sc *Scanner, jobRunner *ScanJobRunner, logger *slog.Logger) (*Watcher, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
-	return &Watcher{db: db, scanner: sc, log: logger, watcher: w}, nil
+	return &Watcher{db: db, scanner: sc, jobRunner: jobRunner, log: logger, watcher: w}, nil
 }
 
 func (w *Watcher) Start() {
@@ -105,6 +106,15 @@ func (w *Watcher) rescanLibraryContaining(filePath string) {
 			continue
 		}
 		w.log.Info("file change detected, rescanning", "library", lib.Name, "trigger", filePath)
+		if w.jobRunner != nil {
+			jobID, err := w.jobRunner.QueueLibraryScan(lib)
+			if err != nil {
+				w.log.Error("failed to queue rescan job", "library", lib.Name, "trigger", filePath, "error", err)
+			} else {
+				w.log.Info("queued rescan job", "library", lib.Name, "job_id", jobID, "trigger", filePath)
+			}
+			return
+		}
 		if err := w.scanner.ScanLibrary(lib); err != nil {
 			w.log.Error("rescan failed", "library", lib.Name, "error", err)
 		}

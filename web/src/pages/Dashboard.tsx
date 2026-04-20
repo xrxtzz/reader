@@ -2,15 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { Job, Library } from '../api/client';
+import { JobList } from '../components/runtime';
 import { EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
 import { useAuthStore } from '../store/auth';
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value));
-}
 
 export default function Dashboard() {
   const user = useAuthStore((state) => state.user);
@@ -127,25 +121,12 @@ export default function Dashboard() {
         <Panel title="Latest jobs" subtitle="Keep background work visible instead of burying it behind button clicks.">
           {loading ? (
             <p className="muted-copy">Loading jobs…</p>
-          ) : jobs.length === 0 ? (
-            <EmptyState title="No jobs yet" description="Scan a library from Workbench to create the first tracked job." />
           ) : (
-            <div className="stack-list">
-              {jobs.map((job) => (
-                <div key={job.id} className="list-row">
-                  <div>
-                    <h3>{job.type}</h3>
-                    <p>{job.library_id || job.resource_id || 'No resource attached'}</p>
-                  </div>
-                  <div className="row-meta">
-                    <StatusBadge tone={job.status === 'succeeded' ? 'success' : job.status === 'failed' ? 'danger' : job.status === 'running' ? 'warning' : 'info'}>
-                      {job.status}
-                    </StatusBadge>
-                    <span>{formatDate(job.updated_at)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <JobList
+              jobs={jobs}
+              emptyTitle="No jobs yet"
+              emptyDescription="Scan a library from Workbench to create the first tracked job."
+            />
           )}
         </Panel>
       ) : null}

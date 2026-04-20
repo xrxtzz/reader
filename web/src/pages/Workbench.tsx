@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from '../api/client';
 import type { ImportPolicy, Job, Library, LibraryDirectoryListing, LibrarySource, User } from '../api/client';
+import { JobList, LibrarySourceList } from '../components/runtime';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import { useAuthStore } from '../store/auth';
 
@@ -167,24 +168,13 @@ export default function Workbench() {
 
       <div className="two-column-grid two-column-grid-wide">
         <Panel title="Mounted sources" subtitle="The app only accepts library paths that live under configured media roots.">
-          <div className="source-grid">
-            {sources.map((source) => (
-              <button
-                type="button"
-                key={source.path}
-                className={`source-card${selectedRoot === source.path ? ' is-active' : ''}`}
-                onClick={() => void selectDirectory(source.path, source.path)}
-              >
-                <div>
-                  <h3>{source.path}</h3>
-                  <p>{source.exists ? 'Available inside container/runtime' : 'Configured but not currently reachable'}</p>
-                </div>
-                <StatusBadge tone={source.exists ? 'success' : 'danger'}>
-                  {source.exists ? 'mounted' : 'missing'}
-                </StatusBadge>
-              </button>
-            ))}
-          </div>
+          <LibrarySourceList
+            sources={sources}
+            selectedRoot={selectedRoot}
+            onSelect={(path) => {
+              void selectDirectory(path, path);
+            }}
+          />
 
           <div className="directory-toolbar">
             <button
@@ -321,26 +311,11 @@ export default function Workbench() {
         </Panel>
 
         <Panel title="Jobs" subtitle="Background work should stay visible even in the minimal web rebuild.">
-          {jobs.length === 0 ? (
-            <EmptyState title="No jobs yet" description="Scan a library to create the first tracked job." />
-          ) : (
-            <div className="stack-list">
-              {jobs.map((job) => (
-                <div key={job.id} className="list-row">
-                  <div>
-                    <h3>{job.type}</h3>
-                    <p>{job.library_id || job.resource_id || 'No resource attached'}</p>
-                  </div>
-                  <div className="row-meta">
-                    <StatusBadge tone={job.status === 'succeeded' ? 'success' : job.status === 'failed' ? 'danger' : job.status === 'running' ? 'warning' : 'info'}>
-                      {job.status}
-                    </StatusBadge>
-                    <span>{formatDate(job.updated_at)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <JobList
+            jobs={jobs}
+            emptyTitle="No jobs yet"
+            emptyDescription="Scan a library to create the first tracked job."
+          />
         </Panel>
       </div>
 

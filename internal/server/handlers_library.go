@@ -31,8 +31,12 @@ type updateLibraryRequest struct {
 }
 
 type librarySourceResponse struct {
-	Path   string `json:"path"`
-	Exists bool   `json:"exists"`
+	Path        string `json:"path"`
+	Exists      bool   `json:"exists"`
+	IsDirectory bool   `json:"is_directory"`
+	Accessible  bool   `json:"accessible"`
+	Status      string `json:"status"`
+	Error       string `json:"error,omitempty"`
 }
 
 type libraryDirectoryResponse struct {
@@ -43,6 +47,25 @@ type libraryDirectoryResponse struct {
 type libraryDirectoryEntry struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+}
+
+type libraryPathConflictResponse struct {
+	Error    string                `json:"error"`
+	Conflict libraryPathConflictUI `json:"conflict"`
+}
+
+type libraryPathConflictUI struct {
+	ID   string            `json:"id"`
+	Name string            `json:"name"`
+	Type model.LibraryType `json:"type"`
+	Path string            `json:"path"`
+}
+
+type libraryPathConflict struct {
+	ID   string
+	Name string
+	Type model.LibraryType
+	Path string
 }
 
 func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
@@ -85,11 +108,7 @@ func (s *Server) handleListLibrarySources(w http.ResponseWriter, r *http.Request
 
 	sources := make([]librarySourceResponse, 0, len(s.mediaRoots))
 	for _, root := range s.mediaRoots {
-		_, err := os.Stat(root)
-		sources = append(sources, librarySourceResponse{
-			Path:   root,
-			Exists: err == nil,
-		})
+		sources = append(sources, inspectLibrarySource(root))
 	}
 
 	writeJSON(w, http.StatusOK, sources)
@@ -173,6 +192,21 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
 		return
 	}
+	if conflict, err := s.findLibraryPathConflict(validatedPath, ""); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate library path"})
+		return
+	} else if conflict != nil {
+		writeJSON(w, http.StatusConflict, libraryPathConflictResponse{
+			Error: "path conflicts with an existing library",
+			Conflict: libraryPathConflictUI{
+				ID:   conflict.ID,
+				Name: conflict.Name,
+				Type: conflict.Type,
+				Path: conflict.Path,
+			},
+		})
+		return
+	}
 
 	lib := model.Library{
 		ID:           uuid.New().String(),
@@ -249,6 +283,21 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
 			return
 		}
+		if conflict, err := s.findLibraryPathConflict(validatedPath, current.ID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate library path"})
+			return
+		} else if conflict != nil {
+			writeJSON(w, http.StatusConflict, libraryPathConflictResponse{
+				Error: "path conflicts with an existing library",
+				Conflict: libraryPathConflictUI{
+					ID:   conflict.ID,
+					Name: conflict.Name,
+					Type: conflict.Type,
+					Path: conflict.Path,
+				},
+			})
+			return
+		}
 		current.Path = validatedPath
 	}
 	if req.Writable != nil {
@@ -321,23 +370,18 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID := uuid.New().String()
-	now := db.Now()
-	_, err = s.db.Exec(
-		"INSERT INTO jobs (id, type, status, resource_id, library_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		jobID, model.JobTypeScan, model.JobStatusQueued, lib.ID, lib.ID, now, now,
-	)
+	jobID, err := s.queueJob(model.JobTypeScan, lib.ID, lib.ID, func(jobID string) {
+		s.runScanJob(jobID, lib)
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue scan"})
 		return
 	}
 
-	go s.runScanJob(jobID, lib)
-
-	writeJSON(w, http.StatusAccepted, map[string]string{
-		"status":      string(model.JobStatusQueued),
-		"job_id":      jobID,
-		"resource_id": lib.ID,
+	writeJSON(w, http.StatusAccepted, jobAcceptedResponse{
+		Status:     string(model.JobStatusQueued),
+		JobID:      jobID,
+		ResourceID: lib.ID,
 	})
 }
 
@@ -369,31 +413,69 @@ func (s *Server) queryLibraries(query string, args ...any) ([]model.Library, err
 	return rows, sqlRows.Err()
 }
 
+func (s *Server) findLibraryPathConflict(path string, excludeLibraryID string) (*libraryPathConflict, error) {
+	query := "SELECT id, name, type, path FROM libraries"
+	args := make([]any, 0, 1)
+	if excludeLibraryID != "" {
+		query += " WHERE id != ?"
+		args = append(args, excludeLibraryID)
+	}
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var conflict libraryPathConflict
+		if err := rows.Scan(&conflict.ID, &conflict.Name, &conflict.Type, &conflict.Path); err != nil {
+			return nil, err
+		}
+		if storage.PathsOverlap(path, conflict.Path) {
+			return &conflict, nil
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
+func inspectLibrarySource(root string) librarySourceResponse {
+	source := librarySourceResponse{
+		Path: root,
+	}
+
+	info, err := os.Stat(root)
+	if err != nil {
+		source.Status = "missing"
+		source.Error = err.Error()
+		return source
+	}
+
+	source.Exists = true
+	source.IsDirectory = info.IsDir()
+	if !source.IsDirectory {
+		source.Status = "invalid"
+		source.Error = "path is not a directory"
+		return source
+	}
+
+	if _, err := os.ReadDir(root); err != nil {
+		source.Status = "inaccessible"
+		source.Error = err.Error()
+		return source
+	}
+
+	source.Accessible = true
+	source.Status = "available"
+	return source
+}
+
 func (s *Server) runScanJob(jobID string, lib model.Library) {
-	if _, err := s.db.Exec(
-		"UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
-		model.JobStatusRunning, db.Now(), jobID,
-	); err != nil && s.log != nil {
-		s.log.Error("failed to update job status", "job_id", jobID, "status", model.JobStatusRunning, "error", err)
-	}
-
-	if err := s.onScanRequest(lib); err != nil {
-		if _, updateErr := s.db.Exec(
-			"UPDATE jobs SET status = ?, message = ?, updated_at = ? WHERE id = ?",
-			model.JobStatusFailed, err.Error(), db.Now(), jobID,
-		); updateErr != nil && s.log != nil {
-			s.log.Error("failed to persist failed job state", "job_id", jobID, "error", updateErr)
-		}
-		if s.log != nil {
-			s.log.Error("scan job failed", "job_id", jobID, "library_id", lib.ID, "error", err)
-		}
-		return
-	}
-
-	if _, err := s.db.Exec(
-		"UPDATE jobs SET status = ?, updated_at = ? WHERE id = ?",
-		model.JobStatusSucceeded, db.Now(), jobID,
-	); err != nil && s.log != nil {
-		s.log.Error("failed to persist successful job state", "job_id", jobID, "error", err)
-	}
+	s.runJob(jobID, func() error {
+		return s.onScanRequest(lib)
+	})
 }

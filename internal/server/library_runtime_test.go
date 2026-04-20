@@ -112,6 +112,143 @@ func TestListLibrarySourcesReportsConfiguredRoots(t *testing.T) {
 	}
 }
 
+func TestListLibrarySourcesReportsHealthDetails(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "missing")
+	fileSource := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(fileSource, []byte("data"), 0o644); err != nil {
+		t.Fatalf("write file source: %v", err)
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root, missing, fileSource}, nil)
+
+	resp := performJSONRequest(t, srv, token, http.MethodGet, "/api/v1/libraries/sources", nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var sources []struct {
+		Path        string `json:"path"`
+		Exists      bool   `json:"exists"`
+		IsDirectory bool   `json:"is_directory"`
+		Accessible  bool   `json:"accessible"`
+		Status      string `json:"status"`
+		Error       string `json:"error"`
+	}
+	decodeJSONResponse(t, resp, &sources)
+
+	if len(sources) != 3 {
+		t.Fatalf("expected 3 sources, got %d", len(sources))
+	}
+
+	byPath := make(map[string]struct {
+		Path        string `json:"path"`
+		Exists      bool   `json:"exists"`
+		IsDirectory bool   `json:"is_directory"`
+		Accessible  bool   `json:"accessible"`
+		Status      string `json:"status"`
+		Error       string `json:"error"`
+	}, len(sources))
+	for _, source := range sources {
+		byPath[source.Path] = source
+	}
+
+	if source := byPath[root]; !source.Exists || !source.IsDirectory || !source.Accessible || source.Status != "available" || source.Error != "" {
+		t.Fatalf("unexpected healthy source: %+v", source)
+	}
+	if source := byPath[missing]; source.Exists || source.IsDirectory || source.Accessible || source.Status != "missing" || source.Error == "" {
+		t.Fatalf("unexpected missing source: %+v", source)
+	}
+	if source := byPath[fileSource]; !source.Exists || source.IsDirectory || source.Accessible || source.Status != "invalid" || source.Error == "" {
+		t.Fatalf("unexpected invalid source: %+v", source)
+	}
+}
+
+func TestCreateLibraryRejectsConflictingLibraryPaths(t *testing.T) {
+	root := t.TempDir()
+	primaryDir := filepath.Join(root, "books")
+	childDir := filepath.Join(primaryDir, "nested")
+	siblingDir := filepath.Join(root, "other")
+	for _, dir := range []string{primaryDir, childDir, siblingDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, nil)
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name": "Primary",
+		"type": "book",
+		"path": primaryDir,
+	})
+
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "exact duplicate", path: primaryDir},
+		{name: "nested path", path: childDir},
+		{name: "ancestor path", path: root},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries", map[string]any{
+				"name": "Conflict",
+				"type": "book",
+				"path": tc.path,
+			})
+			if resp.Code != http.StatusConflict {
+				t.Fatalf("expected 409, got %d: %s", resp.Code, resp.Body.String())
+			}
+			if !bytes.Contains(resp.Body.Bytes(), []byte(created.ID)) {
+				t.Fatalf("expected conflict response to reference existing library id %q: %s", created.ID, resp.Body.String())
+			}
+		})
+	}
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name": "Sibling",
+		"type": "book",
+		"path": siblingDir,
+	})
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("expected sibling library create to succeed, got %d: %s", resp.Code, resp.Body.String())
+	}
+}
+
+func TestUpdateLibraryRejectsConflictingLibraryPaths(t *testing.T) {
+	root := t.TempDir()
+	firstDir := filepath.Join(root, "first")
+	secondDir := filepath.Join(root, "second")
+	nestedDir := filepath.Join(firstDir, "nested")
+	for _, dir := range []string{firstDir, secondDir, nestedDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, nil)
+	first := createLibraryForTest(t, srv, token, map[string]any{
+		"name": "First",
+		"type": "book",
+		"path": firstDir,
+	})
+	second := createLibraryForTest(t, srv, token, map[string]any{
+		"name": "Second",
+		"type": "paper",
+		"path": secondDir,
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/libraries/"+second.ID, map[string]any{
+		"path": nestedDir,
+	})
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d: %s", resp.Code, resp.Body.String())
+	}
+	if !bytes.Contains(resp.Body.Bytes(), []byte(first.ID)) {
+		t.Fatalf("expected conflict response to reference existing library id %q: %s", first.ID, resp.Body.String())
+	}
+}
+
 func TestListLibraryDirectoriesReturnsChildDirectoriesOnly(t *testing.T) {
 	root := t.TempDir()
 	alphaDir := filepath.Join(root, "alpha")
@@ -284,6 +421,23 @@ func decodeJSONResponse(t *testing.T, resp *httptest.ResponseRecorder, dst any) 
 	if err := json.Unmarshal(resp.Body.Bytes(), dst); err != nil {
 		t.Fatalf("decode response: %v; body=%s", err, resp.Body.String())
 	}
+}
+
+func createLibraryForTest(t *testing.T, handler http.Handler, token string, body map[string]any) struct {
+	ID string `json:"id"`
+} {
+	t.Helper()
+
+	resp := performJSONRequest(t, handler, token, http.MethodPost, "/api/v1/libraries", body)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var created struct {
+		ID string `json:"id"`
+	}
+	decodeJSONResponse(t, resp, &created)
+	return created
 }
 
 type ioDiscard struct{}

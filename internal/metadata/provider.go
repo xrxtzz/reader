@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -110,7 +112,7 @@ func (s *Service) FetchBookMetadata(ctx context.Context, isbn, title string) (*B
 	}
 
 	// Check cache
-	if cached, err := s.getCache(cacheKey); err == nil && cached != nil {
+	if cached, err := s.getCacheForSources(cacheKey, bookProviderNames(s.bookProviders)); err == nil && cached != nil {
 		var meta BookMetadata
 		if json.Unmarshal(cached, &meta) == nil && meta.Title != "" {
 			return &meta, nil
@@ -145,7 +147,7 @@ func (s *Service) FetchMangaMetadata(ctx context.Context, title, bangumiID, mang
 		cacheKey = "manga:mdx:" + mangadexID
 	}
 
-	if cached, err := s.getCache(cacheKey); err == nil && cached != nil {
+	if cached, err := s.getCacheForSources(cacheKey, mangaProviderNames(s.mangaProviders)); err == nil && cached != nil {
 		var meta MangaMetadata
 		if json.Unmarshal(cached, &meta) == nil && meta.Title != "" {
 			return &meta, nil
@@ -181,7 +183,7 @@ func (s *Service) FetchPaperMetadata(ctx context.Context, doi, title string) (*P
 		cacheKey = "paper:title:" + title
 	}
 
-	if cached, err := s.getCache(cacheKey); err == nil && cached != nil {
+	if cached, err := s.getCacheForSources(cacheKey, paperProviderNames(s.paperProviders)); err == nil && cached != nil {
 		var meta PaperMetadata
 		if json.Unmarshal(cached, &meta) == nil && meta.Title != "" {
 			return &meta, nil
@@ -207,16 +209,53 @@ func (s *Service) FetchPaperMetadata(ctx context.Context, doi, title string) (*P
 	return nil, nil
 }
 
-func (s *Service) getCache(key string) ([]byte, error) {
-	var data sql.NullString
-	err := s.db.QueryRow(
-		"SELECT data FROM metadata_cache WHERE lookup_key = ? AND fetched_at > ? ORDER BY fetched_at DESC LIMIT 1",
-		key, time.Now().Add(-30*24*time.Hour),
-	).Scan(&data)
-	if err != nil || !data.Valid {
+func (s *Service) getCacheForSources(key string, sources []string) ([]byte, error) {
+	if len(sources) == 0 {
+		return nil, nil
+	}
+
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(sources)), ",")
+	args := make([]any, 0, len(sources)+2)
+	args = append(args, key)
+	for _, source := range sources {
+		args = append(args, source)
+	}
+	args = append(args, time.Now().Add(-30*24*time.Hour))
+
+	rows, err := s.db.Query(
+		fmt.Sprintf(
+			"SELECT source, data FROM metadata_cache WHERE lookup_key = ? AND source IN (%s) AND fetched_at > ?",
+			placeholders,
+		),
+		args...,
+	)
+	if err != nil {
 		return nil, err
 	}
-	return []byte(data.String), nil
+	defer rows.Close()
+
+	cachedBySource := make(map[string][]byte, len(sources))
+	for rows.Next() {
+		var source string
+		var data sql.NullString
+		if err := rows.Scan(&source, &data); err != nil {
+			return nil, err
+		}
+		if data.Valid {
+			cachedBySource[source] = []byte(data.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	for _, source := range sources {
+		if data, ok := cachedBySource[source]; ok {
+			return data, nil
+		}
+	}
+
+	return nil, nil
 }
 
 func (s *Service) setCache(key, source string, data interface{}) {
@@ -228,4 +267,28 @@ func (s *Service) setCache(key, source string, data interface{}) {
 		"INSERT OR REPLACE INTO metadata_cache (lookup_key, source, data, fetched_at) VALUES (?, ?, ?, ?)",
 		key, source, string(jsonData), time.Now(),
 	)
+}
+
+func bookProviderNames(providers []BookProvider) []string {
+	names := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		names = append(names, provider.Name())
+	}
+	return names
+}
+
+func mangaProviderNames(providers []MangaProvider) []string {
+	names := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		names = append(names, provider.Name())
+	}
+	return names
+}
+
+func paperProviderNames(providers []PaperProvider) []string {
+	names := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		names = append(names, provider.Name())
+	}
+	return names
 }

@@ -3,13 +3,17 @@ package server
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/xrxtzz/reader/internal/db"
+	"github.com/xrxtzz/reader/internal/model"
 )
+
+const metadataRefreshTimeout = 30 * time.Second
 
 func (s *Server) handleRefreshBookMetadata(w http.ResponseWriter, r *http.Request) {
 	if s.metadata == nil {
@@ -18,9 +22,9 @@ func (s *Server) handleRefreshBookMetadata(w http.ResponseWriter, r *http.Reques
 	}
 
 	id := chi.URLParam(r, "id")
-	var title, isbn string
+	var libraryID string
 	var locked int
-	err := s.db.QueryRow("SELECT title, isbn, metadata_locked FROM books WHERE id = ?", id).Scan(&title, &isbn, &locked)
+	err := s.db.QueryRow("SELECT library_id, metadata_locked FROM books WHERE id = ?", id).Scan(&libraryID, &locked)
 	if err == sql.ErrNoRows {
 		writeJSON(w, http.StatusNotFound, errorResponse{"book not found"})
 		return
@@ -34,13 +38,128 @@ func (s *Server) handleRefreshBookMetadata(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, func(jobID string) {
+		s.runJob(jobID, func() error {
+			return s.refreshBookMetadata(id)
+		})
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue metadata refresh"})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, jobAcceptedResponse{
+		Status:     string(model.JobStatusQueued),
+		JobID:      jobID,
+		ResourceID: id,
+	})
+}
+
+func (s *Server) handleRefreshMangaMetadata(w http.ResponseWriter, r *http.Request) {
+	if s.metadata == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"metadata service not configured"})
+		return
+	}
+
+	id := chi.URLParam(r, "id")
+	var libraryID string
+	var locked int
+	err := s.db.QueryRow("SELECT library_id, metadata_locked FROM manga_series WHERE id = ?", id).
+		Scan(&libraryID, &locked)
+	if err == sql.ErrNoRows {
+		writeJSON(w, http.StatusNotFound, errorResponse{"manga not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"database error"})
+		return
+	}
+	if locked == 1 {
+		writeJSON(w, http.StatusConflict, errorResponse{"metadata is locked"})
+		return
+	}
+
+	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, func(jobID string) {
+		s.runJob(jobID, func() error {
+			return s.refreshMangaMetadata(id)
+		})
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue metadata refresh"})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, jobAcceptedResponse{
+		Status:     string(model.JobStatusQueued),
+		JobID:      jobID,
+		ResourceID: id,
+	})
+}
+
+func (s *Server) handleRefreshPaperMetadata(w http.ResponseWriter, r *http.Request) {
+	if s.metadata == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"metadata service not configured"})
+		return
+	}
+
+	id := chi.URLParam(r, "id")
+	var libraryID string
+	var locked int
+	err := s.db.QueryRow("SELECT library_id, metadata_locked FROM papers WHERE id = ?", id).Scan(&libraryID, &locked)
+	if err == sql.ErrNoRows {
+		writeJSON(w, http.StatusNotFound, errorResponse{"paper not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"database error"})
+		return
+	}
+	if locked == 1 {
+		writeJSON(w, http.StatusConflict, errorResponse{"metadata is locked"})
+		return
+	}
+
+	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, func(jobID string) {
+		s.runJob(jobID, func() error {
+			return s.refreshPaperMetadata(id)
+		})
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue metadata refresh"})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, jobAcceptedResponse{
+		Status:     string(model.JobStatusQueued),
+		JobID:      jobID,
+		ResourceID: id,
+	})
+}
+
+func (s *Server) refreshBookMetadata(id string) error {
+	var title string
+	var isbn sql.NullString
+	var locked int
+	err := s.db.QueryRow("SELECT title, isbn, metadata_locked FROM books WHERE id = ?", id).Scan(&title, &isbn, &locked)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("book not found")
+	}
+	if err != nil {
+		return fmt.Errorf("database error: %w", err)
+	}
+	if locked == 1 {
+		return fmt.Errorf("metadata is locked")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), metadataRefreshTimeout)
 	defer cancel()
 
-	meta, err := s.metadata.FetchBookMetadata(ctx, isbn, title)
-	if err != nil || meta == nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"no metadata found"})
-		return
+	meta, err := s.metadata.FetchBookMetadata(ctx, isbn.String, title)
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return fmt.Errorf("no metadata found")
 	}
 
 	_, err = s.db.Exec(`UPDATE books SET
@@ -64,48 +183,36 @@ func (s *Server) handleRefreshBookMetadata(w http.ResponseWriter, r *http.Reques
 		meta.Source, db.Now(), id,
 	)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update metadata"})
-		return
+		return fmt.Errorf("failed to update metadata: %w", err)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"source": meta.Source,
-		"title":  meta.Title,
-		"author": meta.Author,
-	})
+	return nil
 }
 
-func (s *Server) handleRefreshMangaMetadata(w http.ResponseWriter, r *http.Request) {
-	if s.metadata == nil {
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"metadata service not configured"})
-		return
-	}
-
-	id := chi.URLParam(r, "id")
+func (s *Server) refreshMangaMetadata(id string) error {
 	var title, bangumiID, mangadexID sql.NullString
 	var locked int
 	err := s.db.QueryRow("SELECT title, bangumi_id, mangadex_id, metadata_locked FROM manga_series WHERE id = ?", id).
 		Scan(&title, &bangumiID, &mangadexID, &locked)
 	if err == sql.ErrNoRows {
-		writeJSON(w, http.StatusNotFound, errorResponse{"manga not found"})
-		return
+		return fmt.Errorf("manga not found")
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"database error"})
-		return
+		return fmt.Errorf("database error: %w", err)
 	}
 	if locked == 1 {
-		writeJSON(w, http.StatusConflict, errorResponse{"metadata is locked"})
-		return
+		return fmt.Errorf("metadata is locked")
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), metadataRefreshTimeout)
 	defer cancel()
 
 	meta, err := s.metadata.FetchMangaMetadata(ctx, title.String, bangumiID.String, mangadexID.String)
-	if err != nil || meta == nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"no metadata found"})
-		return
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return fmt.Errorf("no metadata found")
 	}
 
 	_, err = s.db.Exec(`UPDATE manga_series SET
@@ -127,50 +234,45 @@ func (s *Server) handleRefreshMangaMetadata(w http.ResponseWriter, r *http.Reque
 		meta.Source, db.Now(), id,
 	)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update metadata"})
-		return
+		return fmt.Errorf("failed to update metadata: %w", err)
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"source": meta.Source,
-		"title":  meta.Title,
-	})
+	return nil
 }
 
-func (s *Server) handleRefreshPaperMetadata(w http.ResponseWriter, r *http.Request) {
-	if s.metadata == nil {
-		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"metadata service not configured"})
-		return
-	}
-
-	id := chi.URLParam(r, "id")
+func (s *Server) refreshPaperMetadata(id string) error {
 	var title string
 	var doi sql.NullString
 	var locked int
 	err := s.db.QueryRow("SELECT title, doi, metadata_locked FROM papers WHERE id = ?", id).Scan(&title, &doi, &locked)
 	if err == sql.ErrNoRows {
-		writeJSON(w, http.StatusNotFound, errorResponse{"paper not found"})
-		return
+		return fmt.Errorf("paper not found")
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"database error"})
-		return
+		return fmt.Errorf("database error: %w", err)
 	}
 	if locked == 1 {
-		writeJSON(w, http.StatusConflict, errorResponse{"metadata is locked"})
-		return
+		return fmt.Errorf("metadata is locked")
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), metadataRefreshTimeout)
 	defer cancel()
 
 	meta, err := s.metadata.FetchPaperMetadata(ctx, doi.String, title)
-	if err != nil || meta == nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"no metadata found"})
-		return
+	if err != nil {
+		return err
+	}
+	if meta == nil {
+		return fmt.Errorf("no metadata found")
 	}
 
-	_, err = s.db.Exec(`UPDATE papers SET
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin metadata update: %w", err)
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec(`UPDATE papers SET
 		title = CASE WHEN ? != '' THEN ? ELSE title END,
 		abstract = CASE WHEN ? != '' THEN ? ELSE abstract END,
 		doi = CASE WHEN ? != '' THEN ? ELSE doi END,
@@ -189,21 +291,24 @@ func (s *Server) handleRefreshPaperMetadata(w http.ResponseWriter, r *http.Reque
 		meta.Source, db.Now(), id,
 	)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update metadata"})
-		return
+		return fmt.Errorf("failed to update metadata: %w", err)
 	}
 
-	// Update authors if present
+	if _, err := tx.Exec("DELETE FROM paper_authors WHERE paper_id = ?", id); err != nil {
+		return fmt.Errorf("failed to clear paper authors: %w", err)
+	}
 	if len(meta.Authors) > 0 {
-		s.db.Exec("DELETE FROM paper_authors WHERE paper_id = ?", id)
 		for i, a := range meta.Authors {
-			s.db.Exec("INSERT INTO paper_authors (id, paper_id, name, affiliation, position) VALUES (?, ?, ?, ?, ?)",
-				uuid.New().String(), id, a.Name, a.Affiliation, i)
+			if _, err := tx.Exec("INSERT INTO paper_authors (id, paper_id, name, affiliation, position) VALUES (?, ?, ?, ?, ?)",
+				uuid.New().String(), id, a.Name, a.Affiliation, i); err != nil {
+				return fmt.Errorf("failed to insert paper author: %w", err)
+			}
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"source": meta.Source,
-		"title":  meta.Title,
-	})
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit metadata update: %w", err)
+	}
+
+	return nil
 }
