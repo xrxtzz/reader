@@ -79,9 +79,15 @@ export default function BookDetail() {
         description={book.author || 'Unknown author'}
         actions={
           <div className="inline-actions">
-            <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
-              Open stream
-            </a>
+            {book.format === 'epub' ? (
+              <Link className="button button-primary" to={`/books/${bookId}/read`}>
+                Read EPUB
+              </Link>
+            ) : (
+              <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
+                Open stream
+              </a>
+            )}
             <a className="button button-secondary" href={fileUrl}>
               Download file
             </a>
@@ -111,17 +117,17 @@ export default function BookDetail() {
           </div>
         </Panel>
 
-        <Panel title="Preview" subtitle={canEmbed ? 'Inline preview is available for PDF and TXT books.' : 'EPUB rendering was intentionally removed with the old frontend and will be redesigned later.'}>
+        <Panel title="Preview" subtitle={canEmbed ? 'Inline preview is available for PDF and TXT books.' : 'EPUB now uses a dedicated reader route so the minimal read flow can persist position and reopen context.'}>
           {canEmbed ? (
             <iframe className="document-frame" src={streamUrl} title={book.title} />
           ) : (
             <EmptyState
-              title="Dedicated reader reset"
-              description="The old EPUB-specific web reader was removed during cleanup. For now, open the stream in a new tab or download the source file."
+              title="EPUB reader MVP"
+              description="Use the dedicated EPUB reader route to open this book online and persist a minimal reading position."
               action={
-                <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
-                  Open stream
-                </a>
+                <Link className="button button-primary" to={`/books/${bookId}/read`}>
+                  Read EPUB
+                </Link>
               }
             />
           )}

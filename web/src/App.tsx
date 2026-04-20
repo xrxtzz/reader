@@ -6,6 +6,7 @@ import Login from './pages/Login';
 import Collections from './pages/Collections';
 import LibraryView from './pages/LibraryView';
 import BookDetail from './pages/BookDetail';
+import BookRead from './pages/BookRead';
 import PaperDetail from './pages/PaperDetail';
 import MangaDetail from './pages/MangaDetail';
 import Search from './pages/Search';
@@ -51,6 +52,7 @@ export default function App() {
             <Route path="/collections" element={<Collections />} />
             <Route path="/libraries/:libraryId" element={<LibraryView />} />
             <Route path="/books/:bookId" element={<BookDetail />} />
+            <Route path="/books/:bookId/read" element={<BookRead />} />
             <Route path="/papers/:paperId" element={<PaperDetail />} />
             <Route path="/manga/:seriesId" element={<MangaDetail />} />
             <Route path="/search" element={<Search />} />

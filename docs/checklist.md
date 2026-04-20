@@ -189,7 +189,7 @@
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [-] | 用户可以阅读 EPUB | E3 | 当前 Web 仅保留 stream / download，专用 EPUB reader 已移除待重做 |
+| [x] | 用户可以阅读 EPUB | E3 | Web 已补上最小 EPUB reader route，可在线打开 server stream 并保存 CFI-based 进度 |
 | [x] | 用户可以阅读 PDF | E3 | Paper detail 和部分 book stream 仍可在浏览器内阅读 |
 | [x] | 用户可以阅读 TXT | E2 | 当前通过浏览器原生文本流阅读 |
 | [x] | 用户可以阅读漫画章节 | E3 | Manga detail 已提供页面条带式阅读 |
@@ -204,8 +204,8 @@
 | [x] | 系统支持批量读取阅读进度 | E1 | 已实现 |
 | [x] | 用户可以创建书签 | E2 | 已实现 |
 | [x] | 用户可以删除书签 | E1 | 已实现 |
-| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | 仍需继续收敛 |
-| [ ] | 用户可以从首页和详情页恢复阅读 | E2 | 未完整实现 |
+| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | EPUB 已落到 CFI-based position，其他格式仍需继续收敛 |
+| [-] | 用户可以从首页和详情页恢复阅读 | E2 | EPUB detail 已能进入 reader 并恢复已保存位置，首页 continue reading 仍未实现 |
 
 ### 3.11 Organization
 
@@ -282,7 +282,7 @@
 | [x] | Web 端 detail 页面会展示当前 metadata source | E1 | 书籍 / 漫画 / 论文 detail 已统一展示 |
 | [x] | 管理员可以在 detail 页面触发 metadata refresh | E2 | 三类 detail 已统一接入 refresh action |
 | [-] | 管理员可以在 detail 页面查看 metadata refresh 历史结果 | E2 | 当前只展示最新一条 refresh job/message，没有完整历史列表 |
-| [-] | 书籍遵循 browse -> detail -> read | E5 | detail 已有，专用 reader 待重做 |
+| [-] | 书籍遵循 browse -> detail -> read | E5 | EPUB 书籍已跑通最小 read 路径，其他书籍格式仍主要依赖 fallback |
 | [-] | 论文遵循 browse -> detail -> read | E5 | detail 已有，reader shell 仍需统一 |
 | [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 新骨架已统一方向，阅读层仍不齐 |
 

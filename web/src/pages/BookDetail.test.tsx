@@ -128,4 +128,19 @@ describe('BookDetail metadata refresh', () => {
     expect(screen.queryByRole('button', { name: 'Refresh metadata' })).not.toBeInTheDocument();
     expect(getJobsSpy).not.toHaveBeenCalled();
   });
+
+  it('routes EPUB books into the dedicated online reader flow', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      ...baseBook,
+      format: 'epub',
+    });
+    vi.spyOn(api, 'getJobs').mockResolvedValue([]);
+
+    renderBookDetail();
+
+    expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
+    const readLinks = screen.getAllByRole('link', { name: 'Read EPUB' });
+    expect(readLinks.length).toBeGreaterThan(0);
+    expect(readLinks[0]).toHaveAttribute('href', '/books/book-1/read');
+  });
 });

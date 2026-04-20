@@ -799,6 +799,13 @@ interface MangaPagesResponse {
 interface EpubPosition {
   kind?: 'epub_cfi'
   cfi: string
+  href?: string
+  location?: number
+  percentage?: number
+  displayed?: {
+    page: number
+    total: number
+  }
 }
 ```
 

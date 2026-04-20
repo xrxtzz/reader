@@ -125,6 +125,7 @@ export type JobType = 'scan' | 'metadata_refresh';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export type SearchResultType = 'book' | 'manga' | 'paper';
 export type LibrarySourceStatus = 'available' | 'missing' | 'invalid' | 'inaccessible';
+export type ReadingContentType = 'book' | 'manga' | 'paper';
 
 export interface Library {
   id: string;
@@ -191,6 +192,19 @@ export interface ScanLibraryAck extends JobAck {
 
 export interface MetadataRefreshAck extends JobAck {
   resource_id: string;
+}
+
+export interface ReadingProgress {
+  id?: string;
+  user_id?: string;
+  content_type: ReadingContentType;
+  content_id: string;
+  progress: number;
+  position?: string;
+  is_finished: boolean;
+  started_at?: string;
+  finished_at?: string;
+  updated_at?: string;
 }
 
 export interface PaginatedResponse<T> {
@@ -313,6 +327,22 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<JobListResponse>(`/jobs${suffix}`);
   },
+
+  getProgress: (contentType: ReadingContentType, contentId: string) =>
+    request<ReadingProgress>(`/progress/${contentType}/${contentId}`),
+  updateProgress: (
+    contentType: ReadingContentType,
+    contentId: string,
+    data: { progress: number; position?: string; is_finished?: boolean },
+  ) =>
+    request<{ status: string }>(`/progress/${contentType}/${contentId}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        progress: data.progress,
+        position: data.position ?? '',
+        is_finished: data.is_finished ?? false,
+      }),
+    }),
 
   getBooks: (params?: { library?: string; page?: number; limit?: number; search?: string; format?: string; author?: string }) => {
     const qs = new URLSearchParams();

@@ -539,6 +539,33 @@ img {
   background: white;
 }
 
+.reader-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(18rem, 0.8fr);
+  gap: 1.25rem;
+}
+
+.reader-panel {
+  min-height: 46rem;
+}
+
+.reader-stage-shell {
+  min-height: 40rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, #fcf8ee 0%, #f6efdf 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  padding: 1rem;
+}
+
+.epub-stage {
+  min-height: 38rem;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: #fffdf7;
+  overflow: hidden;
+}
+
 .page-strip {
   display: grid;
   gap: 1rem;
@@ -804,6 +831,7 @@ img {
   .auth-panel,
   .detail-grid,
   .detail-grid-wide,
+  .reader-layout,
   .two-column-grid,
   .metrics-grid,
   .form-grid,

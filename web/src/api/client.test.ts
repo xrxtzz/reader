@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from './client';
-import type { Job, JobListResponse, LibrarySource, MetadataRefreshAck, ScanLibraryAck } from './client';
+import type { Job, JobListResponse, LibrarySource, MetadataRefreshAck, ReadingProgress, ScanLibraryAck } from './client';
 
 describe('api client', () => {
   afterEach(() => {
@@ -93,6 +93,51 @@ describe('api client', () => {
     expect(bookAck.job_id).toBe('job-book-1');
     expect(mangaAck.status).toBe('accepted');
     expect(paperAck.resource_id).toBe('paper-1');
+  });
+
+  it('reads and updates reading progress through the shared progress endpoints', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            content_type: 'book',
+            content_id: 'book-1',
+            progress: 0.42,
+            position: '{"kind":"epub_cfi","cfi":"epubcfi(/6/2[chapter]!/4/2/8)"}',
+            is_finished: false,
+          } satisfies ReadingProgress),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: 'ok' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const progress = await api.getProgress('book', 'book-1');
+    const result = await api.updateProgress('book', 'book-1', {
+      progress: 0.5,
+      position: '{"kind":"epub_cfi","cfi":"epubcfi(/6/2[chapter]!/4/2/12)"}',
+      is_finished: false,
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/progress/book/book-1');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/progress/book/book-1');
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({
+        progress: 0.5,
+        position: '{"kind":"epub_cfi","cfi":"epubcfi(/6/2[chapter]!/4/2/12)"}',
+        is_finished: false,
+      }),
+    });
+    expect(progress.progress).toBe(0.42);
+    expect(result.status).toBe('ok');
   });
 
   it('updates libraries through the existing put endpoint', async () => {
