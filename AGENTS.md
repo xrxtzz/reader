@@ -40,8 +40,10 @@
   平台目标 schema、payload 结构、envelope 设计
 - `docs/server-architecture.md`
   自托管服务端的 storage、mount、ingest、processing、Docker 约定
+- `docs/checklist.md`
+  当前项目唯一的整体功能 checklist，按端 / 模块维护状态和工作量
 - `docs/todo.md`
-  当前仓库 backlog
+  退役说明文件，不再作为主任务跟踪文档
 - `docs/README.md`
   文档索引
 
@@ -132,6 +134,18 @@
 - 只要产品判断、仓库边界、路线图或 backlog 发生变化，就同步修改 `docs/`
 - 文档更新优先写清“为什么”，不要只写结果列表
 
+### Checklist 需要定期维护
+
+`docs/checklist.md` 是当前项目唯一的整体 checklist，后续 agent 必须维护它。
+
+维护要求：
+
+- 任何会改变功能覆盖、模块状态或多端 readiness 的工作完成后，都要同步更新 checklist
+- 每一轮较大实现完成后，至少做一次 checklist 对账
+- 在提交 commit 前，如果本次改动涉及产品能力变化，应检查 checklist 是否需要更新
+- checklist 的粒度要尽量均匀，一行只表示一个清晰、可验证的交付项
+- checklist 中每项都应带工作量估算，使用文档里定义的 `E1/E2/E3/E5/E8`
+
 ---
 
 ## 6. 验证命令
@@ -166,6 +180,7 @@ npm run lint
 - 优先修结构问题，再加功能
 - 不要把当前仓库写成 Web-only 后端
 - 不要把未来独立客户端代码混进当前仓库
+- 不要把整体任务状态重新散落回旧 TODO；统一维护 `docs/checklist.md`
 - 如果发现任务和 `docs/core-design.md` / `docs/roadmap.md` 冲突，先更新文档再实现
 
 ---

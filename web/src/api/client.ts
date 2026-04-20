@@ -65,10 +65,13 @@ export const api = {
 
   // Libraries
   getLibraries: () => request<Library[]>('/libraries'),
-  createLibrary: (data: { name: string; type: string; path: string }) =>
+  getLibrarySources: () => request<LibrarySource[]>('/libraries/sources'),
+  getLibraryDirectories: (path: string) =>
+    request<LibraryDirectoryListing>(`/libraries/directories?path=${encodeURIComponent(path)}`),
+  createLibrary: (data: { name: string; type: string; path: string; writable?: boolean; import_policy?: ImportPolicy }) =>
     request<Library>('/libraries', { method: 'POST', body: JSON.stringify(data) }),
   scanLibrary: (id: string) =>
-    request<{ status: string }>(`/libraries/${id}/scan`, { method: 'POST' }),
+    request<{ status: string; job_id: string; resource_id: string }>(`/libraries/${id}/scan`, { method: 'POST' }),
 
   // Books
   getBooks: (params?: {
@@ -210,7 +213,25 @@ export interface Library {
   name: string;
   type: 'book' | 'manga' | 'paper';
   path: string;
+  scan_mode: string;
+  writable: boolean;
+  import_policy: ImportPolicy;
   created_at: string;
+}
+
+export type ImportPolicy = 'reference' | 'copy' | 'move' | 'hardlink';
+
+export interface LibrarySource {
+  path: string;
+  exists: boolean;
+}
+
+export interface LibraryDirectoryListing {
+  path: string;
+  directories: {
+    name: string;
+    path: string;
+  }[];
 }
 
 export interface Book {

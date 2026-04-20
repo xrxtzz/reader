@@ -2,9 +2,11 @@ package server
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/xrxtzz/reader/internal/model"
+	"github.com/xrxtzz/reader/internal/storage"
 )
 
 type errorResponse struct {
@@ -18,8 +20,18 @@ type paginatedResponse struct {
 	Limit int         `json:"limit"`
 }
 
-func (s *Server) SetScanCallback(fn func(model.Library)) {
+func (s *Server) SetScanCallback(fn func(model.Library) error) {
 	s.onScanRequest = fn
+}
+
+func (s *Server) SetAllowedMediaRoots(roots []string) {
+	s.mediaRoots = storage.NormalizeRoots(roots)
+}
+
+func (s *Server) SetLogger(logger *slog.Logger) {
+	if logger != nil {
+		s.log = logger
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {

@@ -1,0 +1,293 @@
+package server
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/xrxtzz/reader/internal/auth"
+	"github.com/xrxtzz/reader/internal/db"
+	"github.com/xrxtzz/reader/internal/model"
+)
+
+func TestCreateLibraryRejectsPathOutsideConfiguredMediaRoots(t *testing.T) {
+	srv, _, token := newLibraryTestServer(t, []string{t.TempDir()}, nil)
+	outside := t.TempDir()
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name": "Outside",
+		"type": "book",
+		"path": outside,
+	})
+
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", resp.Code, resp.Body.String())
+	}
+}
+
+func TestCreateLibraryPersistsStorageSettings(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var created struct {
+		ID           string `json:"id"`
+		Path         string `json:"path"`
+		ScanMode     string `json:"scan_mode"`
+		Writable     bool   `json:"writable"`
+		ImportPolicy string `json:"import_policy"`
+	}
+	decodeJSONResponse(t, resp, &created)
+
+	if created.Path != libraryDir {
+		t.Fatalf("expected path %q, got %q", libraryDir, created.Path)
+	}
+	if created.ScanMode != "auto" {
+		t.Fatalf("expected scan_mode auto, got %q", created.ScanMode)
+	}
+	if !created.Writable {
+		t.Fatalf("expected writable true")
+	}
+	if created.ImportPolicy != "copy" {
+		t.Fatalf("expected import policy copy, got %q", created.ImportPolicy)
+	}
+
+	var writable bool
+	var importPolicy string
+	err := database.QueryRow("SELECT writable, import_policy FROM libraries WHERE id = ?", created.ID).Scan(&writable, &importPolicy)
+	if err != nil {
+		t.Fatalf("query persisted library: %v", err)
+	}
+	if !writable || importPolicy != "copy" {
+		t.Fatalf("unexpected persisted storage settings: writable=%v import_policy=%q", writable, importPolicy)
+	}
+}
+
+func TestListLibrarySourcesReportsConfiguredRoots(t *testing.T) {
+	root := t.TempDir()
+	srv, _, token := newLibraryTestServer(t, []string{root, filepath.Join(root, "missing")}, nil)
+
+	resp := performJSONRequest(t, srv, token, http.MethodGet, "/api/v1/libraries/sources", nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var sources []struct {
+		Path   string `json:"path"`
+		Exists bool   `json:"exists"`
+	}
+	decodeJSONResponse(t, resp, &sources)
+
+	if len(sources) != 2 {
+		t.Fatalf("expected 2 sources, got %d", len(sources))
+	}
+	if sources[0].Path != root || !sources[0].Exists {
+		t.Fatalf("unexpected first source: %+v", sources[0])
+	}
+	if sources[1].Exists {
+		t.Fatalf("expected second source to be missing: %+v", sources[1])
+	}
+}
+
+func TestListLibraryDirectoriesReturnsChildDirectoriesOnly(t *testing.T) {
+	root := t.TempDir()
+	alphaDir := filepath.Join(root, "alpha")
+	betaDir := filepath.Join(root, "beta")
+	if err := os.MkdirAll(alphaDir, 0o755); err != nil {
+		t.Fatalf("mkdir alpha: %v", err)
+	}
+	if err := os.MkdirAll(betaDir, 0o755); err != nil {
+		t.Fatalf("mkdir beta: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("ignore"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, nil)
+
+	resp := performJSONRequest(t, srv, token, http.MethodGet, "/api/v1/libraries/directories?path="+root, nil)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var listing struct {
+		Path        string `json:"path"`
+		Directories []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"directories"`
+	}
+	decodeJSONResponse(t, resp, &listing)
+
+	if listing.Path != root {
+		t.Fatalf("expected listing path %q, got %q", root, listing.Path)
+	}
+	if len(listing.Directories) != 2 {
+		t.Fatalf("expected 2 directories, got %d", len(listing.Directories))
+	}
+	if listing.Directories[0].Path != alphaDir || listing.Directories[1].Path != betaDir {
+		t.Fatalf("unexpected directories: %+v", listing.Directories)
+	}
+}
+
+func TestScanLibraryCreatesAndCompletesJob(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	done := make(chan string, 1)
+	srv, database, token := newLibraryTestServer(t, []string{root}, func(lib model.Library) error {
+		done <- lib.ID
+		return nil
+	})
+
+	createResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name": "Books",
+		"type": "book",
+		"path": libraryDir,
+	})
+	if createResp.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", createResp.Code, createResp.Body.String())
+	}
+
+	var created struct {
+		ID string `json:"id"`
+	}
+	decodeJSONResponse(t, createResp, &created)
+
+	scanResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/scan", nil)
+	if scanResp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", scanResp.Code, scanResp.Body.String())
+	}
+
+	var ack struct {
+		Status     string `json:"status"`
+		JobID      string `json:"job_id"`
+		ResourceID string `json:"resource_id"`
+	}
+	decodeJSONResponse(t, scanResp, &ack)
+
+	if ack.Status != "queued" || ack.JobID == "" || ack.ResourceID != created.ID {
+		t.Fatalf("unexpected scan ack: %+v", ack)
+	}
+
+	select {
+	case got := <-done:
+		if got != created.ID {
+			t.Fatalf("expected callback for %q, got %q", created.ID, got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for scan callback")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var status string
+		err := database.QueryRow("SELECT status FROM jobs WHERE id = ?", ack.JobID).Scan(&status)
+		if err != nil {
+			t.Fatalf("query job status: %v", err)
+		}
+		if status == "succeeded" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for job completion, last status=%q", status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func newLibraryTestServer(t *testing.T, mediaRoots []string, scanFn func(model.Library) error) (*Server, *sql.DB, string) {
+	t.Helper()
+
+	dbPath := filepath.Join(t.TempDir(), "reader-test.db")
+	database, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+
+	if err := db.Migrate(database); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+
+	authService := auth.NewService(database, "test-secret", time.Hour, 24*time.Hour)
+	if _, err := authService.CreateUser("admin", "password", "admin"); err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+
+	tokenPair, err := authService.Login("admin", "password")
+	if err != nil {
+		t.Fatalf("login admin: %v", err)
+	}
+
+	srv := New(database, authService, nil, nil)
+	srv.SetAllowedMediaRoots(mediaRoots)
+	if scanFn != nil {
+		srv.SetScanCallback(scanFn)
+	}
+	srv.SetLogger(slog.New(slog.NewTextHandler(ioDiscard{}, nil)))
+
+	return srv, database, tokenPair.AccessToken
+}
+
+func performJSONRequest(t *testing.T, handler http.Handler, token, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+
+	var payload []byte
+	var err error
+	if body != nil {
+		payload, err = json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+	}
+
+	req := httptest.NewRequest(method, path, bytes.NewReader(payload))
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, req)
+	return resp
+}
+
+func decodeJSONResponse(t *testing.T, resp *httptest.ResponseRecorder, dst any) {
+	t.Helper()
+	if err := json.Unmarshal(resp.Body.Bytes(), dst); err != nil {
+		t.Fatalf("decode response: %v; body=%s", err, resp.Body.String())
+	}
+}
+
+type ioDiscard struct{}
+
+func (ioDiscard) Write(p []byte) (int, error) {
+	return len(p), nil
+}

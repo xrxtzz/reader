@@ -3,24 +3,32 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 )
 
 type Config struct {
-	Server     ServerConfig     `yaml:"server"`
-	Database   DatabaseConfig   `yaml:"database"`
-	Search     SearchConfig     `yaml:"search"`
-	Thumbnails ThumbnailConfig  `yaml:"thumbnails"`
-	Scanning   ScanningConfig   `yaml:"scanning"`
-	Metadata   MetadataConfig   `yaml:"metadata"`
-	Auth       AuthConfig       `yaml:"auth"`
+	Server     ServerConfig    `yaml:"server"`
+	Storage    StorageConfig   `yaml:"storage"`
+	Database   DatabaseConfig  `yaml:"database"`
+	Search     SearchConfig    `yaml:"search"`
+	Thumbnails ThumbnailConfig `yaml:"thumbnails"`
+	Scanning   ScanningConfig  `yaml:"scanning"`
+	Metadata   MetadataConfig  `yaml:"metadata"`
+	Auth       AuthConfig      `yaml:"auth"`
 }
 
 type ServerConfig struct {
 	Port    int    `yaml:"port"`
 	BaseURL string `yaml:"base_url"`
+}
+
+type StorageConfig struct {
+	RuntimeRoot string   `yaml:"runtime_root"`
+	MediaRoots  []string `yaml:"media_roots"`
 }
 
 type DatabaseConfig struct {
@@ -43,9 +51,9 @@ type ScanningConfig struct {
 }
 
 type MetadataConfig struct {
-	Providers []string       `yaml:"providers"`
-	Douban    DoubanConfig   `yaml:"douban"`
-	AutoFetch bool           `yaml:"auto_fetch"`
+	Providers []string     `yaml:"providers"`
+	Douban    DoubanConfig `yaml:"douban"`
+	AutoFetch bool         `yaml:"auto_fetch"`
 }
 
 type DoubanConfig struct {
@@ -64,6 +72,9 @@ func Default() *Config {
 	return &Config{
 		Server: ServerConfig{
 			Port: 8080,
+		},
+		Storage: StorageConfig{
+			RuntimeRoot: "/data",
 		},
 		Database: DatabaseConfig{
 			Path: "/data/reader.db",
@@ -113,6 +124,12 @@ func Load(path string) (*Config, error) {
 	if v := os.Getenv("READER_PORT"); v != "" {
 		fmt.Sscanf(v, "%d", &cfg.Server.Port)
 	}
+	if v := os.Getenv("READER_RUNTIME_ROOT"); v != "" {
+		cfg.Storage.RuntimeRoot = v
+	}
+	if v := os.Getenv("READER_MEDIA_ROOTS"); v != "" {
+		cfg.Storage.MediaRoots = splitCSV(v)
+	}
 	if v := os.Getenv("READER_DB_PATH"); v != "" {
 		cfg.Database.Path = v
 	}
@@ -126,5 +143,54 @@ func Load(path string) (*Config, error) {
 		cfg.Auth.AdminPass = v
 	}
 
+	cfg.applyRuntimeDefaults()
 	return cfg, nil
+}
+
+func (cfg *Config) applyRuntimeDefaults() {
+	const (
+		defaultRuntimeRoot = "/data"
+		defaultDBPath      = "/data/reader.db"
+		defaultSearchPath  = "/data/search.bleve"
+		defaultThumbsPath  = "/data/thumbnails"
+	)
+
+	if cfg.Storage.RuntimeRoot == "" {
+		cfg.Storage.RuntimeRoot = defaultRuntimeRoot
+	}
+	cfg.Storage.RuntimeRoot = filepath.Clean(cfg.Storage.RuntimeRoot)
+	cfg.Storage.MediaRoots = normalizePaths(cfg.Storage.MediaRoots)
+
+	if cfg.Database.Path == "" || (cfg.Database.Path == defaultDBPath && cfg.Storage.RuntimeRoot != defaultRuntimeRoot) {
+		cfg.Database.Path = filepath.Join(cfg.Storage.RuntimeRoot, "reader.db")
+	}
+	if cfg.Search.IndexPath == "" || (cfg.Search.IndexPath == defaultSearchPath && cfg.Storage.RuntimeRoot != defaultRuntimeRoot) {
+		cfg.Search.IndexPath = filepath.Join(cfg.Storage.RuntimeRoot, "search.bleve")
+	}
+	if cfg.Thumbnails.Path == "" || (cfg.Thumbnails.Path == defaultThumbsPath && cfg.Storage.RuntimeRoot != defaultRuntimeRoot) {
+		cfg.Thumbnails.Path = filepath.Join(cfg.Storage.RuntimeRoot, "thumbnails")
+	}
+}
+
+func splitCSV(value string) []string {
+	parts := strings.Split(value, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func normalizePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		out = append(out, filepath.Clean(path))
+	}
+	return out
 }

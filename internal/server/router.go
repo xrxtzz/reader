@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -14,12 +15,14 @@ import (
 )
 
 type Server struct {
-	db             *sql.DB
-	auth           *auth.Service
-	router         chi.Router
-	searchIndex    *search.Index
-	metadata       *metadata.Service
-	onScanRequest  func(model.Library)
+	db            *sql.DB
+	auth          *auth.Service
+	router        chi.Router
+	searchIndex   *search.Index
+	metadata      *metadata.Service
+	log           *slog.Logger
+	mediaRoots    []string
+	onScanRequest func(model.Library) error
 }
 
 func New(db *sql.DB, authService *auth.Service, searchIdx *search.Index, metaSvc *metadata.Service) *Server {
@@ -28,6 +31,7 @@ func New(db *sql.DB, authService *auth.Service, searchIdx *search.Index, metaSvc
 		auth:        authService,
 		searchIndex: searchIdx,
 		metadata:    metaSvc,
+		log:         slog.Default(),
 	}
 	s.setupRoutes()
 	return s
@@ -73,11 +77,16 @@ func (s *Server) setupRoutes() {
 
 			// Libraries
 			r.Get("/libraries", s.handleListLibraries)
+			r.Get("/libraries/sources", s.handleListLibrarySources)
+			r.Get("/libraries/directories", s.handleListLibraryDirectories)
 			r.Post("/libraries", s.handleCreateLibrary)
 			r.Get("/libraries/{id}", s.handleGetLibrary)
 			r.Put("/libraries/{id}", s.handleUpdateLibrary)
 			r.Delete("/libraries/{id}", s.handleDeleteLibrary)
 			r.Post("/libraries/{id}/scan", s.handleScanLibrary)
+
+			// Jobs
+			r.Get("/jobs", s.handleListJobs)
 
 			// Books
 			r.Get("/books", s.handleListBooks)

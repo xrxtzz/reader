@@ -56,7 +56,7 @@ func (w *Watcher) Start() {
 }
 
 func (w *Watcher) WatchAllLibraries() {
-	rows, err := w.db.Query("SELECT id, name, type, path, scan_mode, created_at FROM libraries")
+	rows, err := w.db.Query("SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries")
 	if err != nil {
 		w.log.Error("watcher: failed to list libraries", "error", err)
 		return
@@ -65,7 +65,7 @@ func (w *Watcher) WatchAllLibraries() {
 
 	for rows.Next() {
 		var lib model.Library
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.CreatedAt); err != nil {
+		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
 			continue
 		}
 		if err := w.watcher.Add(lib.Path); err != nil {
@@ -87,7 +87,7 @@ func (w *Watcher) Close() error {
 }
 
 func (w *Watcher) rescanLibraryContaining(filePath string) {
-	rows, err := w.db.Query("SELECT id, name, type, path, scan_mode, created_at FROM libraries")
+	rows, err := w.db.Query("SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries")
 	if err != nil {
 		return
 	}
@@ -95,7 +95,7 @@ func (w *Watcher) rescanLibraryContaining(filePath string) {
 
 	for rows.Next() {
 		var lib model.Library
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.CreatedAt); err != nil {
+		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
 			continue
 		}
 		abs, _ := filepath.Abs(filePath)
