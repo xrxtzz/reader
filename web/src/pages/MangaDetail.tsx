@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, authUrl } from '../api/client';
+import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import type { MangaChapter, MangaSeries } from '../api/client';
 import { useParams } from 'react-router-dom';
@@ -125,7 +126,6 @@ export default function MangaDetail() {
               <div className="context-pill-row">
                 <StatusBadge tone="neutral">{series.chapter_count} chapters</StatusBadge>
                 {series.status ? <StatusBadge tone="neutral">{series.status}</StatusBadge> : null}
-                {series.metadata_source ? <StatusBadge tone="info">{series.metadata_source}</StatusBadge> : null}
               </div>
               <p className="detail-text">{series.description || 'No description captured yet for this series.'}</p>
             </div>
@@ -169,6 +169,12 @@ export default function MangaDetail() {
           </div>
         )}
       </Panel>
+
+      <ContentMetadataPanel
+        metadataSource={series.metadata_source}
+        resourceId={series.id}
+        onRefresh={() => api.refreshMangaMetadata(series.id)}
+      />
 
       {error ? <p className="form-error">{error}</p> : null}
     </div>

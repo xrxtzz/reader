@@ -270,6 +270,17 @@ interface CreateLibraryRequest {
 }
 ```
 
+library update 使用 partial update 语义：
+
+```ts
+interface UpdateLibraryRequest {
+  name?: string
+  path?: string // container-visible absolute path
+  writable?: boolean
+  import_policy?: ImportPolicy
+}
+```
+
 ### 6.4 ScanLibraryAck
 
 ```ts
@@ -290,6 +301,17 @@ interface MetadataRefreshAck extends JobAck {
 
 ```ts
 type JobListResponse = JobState[]
+```
+
+当前 `jobs list` 接口支持可选查询参数：
+
+```ts
+interface JobListQuery {
+  type?: JobType
+  status?: JobStatus
+  library_id?: ID
+  resource_id?: ID
+}
 ```
 
 ### 6.7 LibraryStorageConfig

@@ -1,5 +1,18 @@
 const BASE = '/api/v1';
 
+export class ApiError extends Error {
+  status: number;
+  body: unknown;
+
+  constructor(message: string, status: number, body?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    Object.setPrototypeOf(this, ApiError.prototype);
+    this.status = status;
+    this.body = body;
+  }
+}
+
 function accessToken(): string | null {
   return typeof window === 'undefined' ? null : localStorage.getItem('access_token');
 }
@@ -30,7 +43,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       }
       const retryResponse = await fetch(`${BASE}${path}`, { ...options, headers: retryHeaders });
       if (!retryResponse.ok) {
-        throw new Error(await extractError(retryResponse));
+        const failure = await extractError(retryResponse);
+        throw new ApiError(failure.message, retryResponse.status, failure.body);
       }
       if (retryResponse.status === 204) {
         return undefined as T;
@@ -46,7 +60,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new Error(await extractError(response));
+    const failure = await extractError(response);
+    throw new ApiError(failure.message, response.status, failure.body);
   }
 
   if (response.status === 204) {
@@ -55,9 +70,15 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return response.json();
 }
 
-async function extractError(response: Response): Promise<string> {
-  const body = await response.json().catch(() => ({}));
-  return body.error || `API error: ${response.status}`;
+async function extractError(response: Response): Promise<{ message: string; body?: unknown }> {
+  const body = await response.json().catch(() => undefined);
+  if (body && typeof body === 'object') {
+    const error = (body as { error?: unknown }).error;
+    if (typeof error === 'string') {
+      return { message: error, body };
+    }
+  }
+  return { message: `API error: ${response.status}`, body };
 }
 
 async function tryRefresh(): Promise<boolean> {
@@ -114,6 +135,18 @@ export interface Library {
   writable: boolean;
   import_policy: ImportPolicy;
   created_at: string;
+}
+
+export interface LibraryPathConflict {
+  id: string;
+  name: string;
+  type: LibraryType;
+  path: string;
+}
+
+export interface LibraryConflictErrorBody {
+  error: string;
+  conflict: LibraryPathConflict;
 }
 
 export interface LibrarySource {
@@ -265,15 +298,18 @@ export const api = {
     request<LibraryDirectoryListing>(`/libraries/directories?path=${encodeURIComponent(path)}`),
   createLibrary: (data: { name: string; type: LibraryType; path: string; writable?: boolean; import_policy?: ImportPolicy }) =>
     request<Library>('/libraries', { method: 'POST', body: JSON.stringify(data) }),
+  updateLibrary: (id: string, data: { name?: string; path?: string; writable?: boolean; import_policy?: ImportPolicy }) =>
+    request<Library>(`/libraries/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteLibrary: (id: string) => request<void>(`/libraries/${id}`, { method: 'DELETE' }),
   scanLibrary: (id: string) =>
     request<ScanLibraryAck>(`/libraries/${id}/scan`, { method: 'POST' }),
 
-  getJobs: (params?: { type?: JobType; status?: JobStatus; libraryId?: string }) => {
+  getJobs: (params?: { type?: JobType; status?: JobStatus; libraryId?: string; resourceId?: string }) => {
     const qs = new URLSearchParams();
     if (params?.type) qs.set('type', params.type);
     if (params?.status) qs.set('status', params.status);
     if (params?.libraryId) qs.set('library_id', params.libraryId);
+    if (params?.resourceId) qs.set('resource_id', params.resourceId);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<JobListResponse>(`/jobs${suffix}`);
   },
@@ -289,6 +325,8 @@ export const api = {
     return request<PaginatedResponse<Book>>(`/books?${qs.toString()}`);
   },
   getBook: (id: string) => request<Book>(`/books/${id}`),
+  refreshBookMetadata: (id: string) =>
+    request<MetadataRefreshAck>(`/books/${id}/metadata/refresh`, { method: 'POST' }),
 
   getMangaList: (params?: { library?: string; search?: string; status?: string }) => {
     const qs = new URLSearchParams();
@@ -298,6 +336,8 @@ export const api = {
     return request<MangaSeries[]>(`/manga?${qs.toString()}`);
   },
   getManga: (id: string) => request<{ series: MangaSeries; chapters: MangaChapter[] }>(`/manga/${id}`),
+  refreshMangaMetadata: (id: string) =>
+    request<MetadataRefreshAck>(`/manga/${id}/metadata/refresh`, { method: 'POST' }),
   getMangaPages: (seriesId: string, chapterId: string) =>
     request<{ page_count: number; pages: string[] }>(`/manga/${seriesId}/chapters/${chapterId}/pages`),
 
@@ -309,6 +349,8 @@ export const api = {
     return request<Paper[]>(`/papers?${qs.toString()}`);
   },
   getPaper: (id: string) => request<Paper>(`/papers/${id}`),
+  refreshPaperMetadata: (paperId: string) =>
+    request<MetadataRefreshAck>(`/papers/${paperId}/metadata/refresh`, { method: 'POST' }),
   getPaperCitations: (paperId: string) => request<PaperCitation[]>(`/papers/${paperId}/citations`),
 
   search: (params: { q: string; type?: SearchResultType; limit?: number; page?: number }) => {

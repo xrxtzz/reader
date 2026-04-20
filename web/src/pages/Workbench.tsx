@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api } from '../api/client';
-import type { ImportPolicy, Job, Library, LibraryDirectoryListing, LibrarySource, User } from '../api/client';
+import { ApiError, api } from '../api/client';
+import type { ImportPolicy, Job, Library, LibraryConflictErrorBody, LibraryDirectoryListing, LibrarySource, User } from '../api/client';
 import { JobList, LibrarySourceList } from '../components/runtime';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
+import { describeLibraryPathConflict, findLibraryPathConflict, findSourceRootForPath } from '../library-paths';
 import { useAuthStore } from '../store/auth';
 
 const importPolicies: ImportPolicy[] = ['reference', 'copy', 'move', 'hardlink'];
+const defaultForm = {
+  name: '',
+  type: 'book' as Library['type'],
+  writable: false,
+  importPolicy: 'reference' as ImportPolicy,
+};
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat(undefined, {
@@ -25,16 +32,24 @@ export default function Workbench() {
   const [directoryListing, setDirectoryListing] = useState<LibraryDirectoryListing | null>(null);
   const [selectedRoot, setSelectedRoot] = useState('');
   const [selectedPath, setSelectedPath] = useState('');
+  const [editingLibraryId, setEditingLibraryId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
   const [form, setForm] = useState({
-    name: '',
-    type: 'book' as Library['type'],
-    writable: false,
-    importPolicy: 'reference' as ImportPolicy,
+    ...defaultForm,
   });
 
   const currentRoot = useMemo(() => sources.find((source) => source.path === selectedRoot) || null, [selectedRoot, sources]);
+  const editingLibrary = useMemo(
+    () => libraries.find((library) => library.id === editingLibraryId) || null,
+    [editingLibraryId, libraries],
+  );
+  const pathConflict = useMemo(
+    () => findLibraryPathConflict(selectedPath, libraries, editingLibraryId),
+    [editingLibraryId, libraries, selectedPath],
+  );
+  const pathConflictMessage = pathConflict ? describeLibraryPathConflict(selectedPath, pathConflict) : '';
 
   async function loadData() {
     setError('');
@@ -72,6 +87,7 @@ export default function Workbench() {
   async function selectDirectory(path: string, root = selectedRoot) {
     setSelectedRoot(root);
     setSelectedPath(path);
+    setFormError('');
     try {
       const listing = await api.getLibraryDirectories(path);
       setDirectoryListing(listing);
@@ -80,35 +96,82 @@ export default function Workbench() {
     }
   }
 
-  async function handleCreateLibrary(event: FormEvent<HTMLFormElement>) {
+  function handleMutationError(err: unknown, fallback: string): string {
+    if (err instanceof ApiError && err.status === 409 && isLibraryConflictBody(err.body)) {
+      return describeLibraryPathConflict(selectedPath, err.body.conflict);
+    }
+
+    return err instanceof Error ? err.message : fallback;
+  }
+
+  async function handleSubmitLibrary(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedPath) {
-      setError('Select a mounted directory first');
+      setFormError('Select a mounted directory first');
+      return;
+    }
+    if (pathConflict) {
+      setFormError(pathConflictMessage);
       return;
     }
 
     setSubmitting(true);
     setError('');
+    setFormError('');
     try {
-      await api.createLibrary({
-        name: form.name.trim(),
-        type: form.type,
-        path: selectedPath,
-        writable: form.writable,
-        import_policy: form.importPolicy,
-      });
-      setForm({
-        name: '',
-        type: 'book',
-        writable: false,
-        importPolicy: 'reference',
-      });
+      if (editingLibrary) {
+        await api.updateLibrary(editingLibrary.id, {
+          name: form.name.trim(),
+          path: selectedPath,
+          writable: form.writable,
+          import_policy: form.importPolicy,
+        });
+      } else {
+        await api.createLibrary({
+          name: form.name.trim(),
+          type: form.type,
+          path: selectedPath,
+          writable: form.writable,
+          import_policy: form.importPolicy,
+        });
+      }
+      setEditingLibraryId(null);
+      setForm({ ...defaultForm });
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create library');
+      setFormError(handleMutationError(err, editingLibrary ? 'Failed to update library' : 'Failed to create library'));
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleEditLibrary(library: Library) {
+    setEditingLibraryId(library.id);
+    setForm({
+      name: library.name,
+      type: library.type,
+      writable: library.writable,
+      importPolicy: library.import_policy,
+    });
+    setFormError('');
+    setError('');
+
+    const nextRoot = findSourceRootForPath(library.path, sources);
+    setSelectedRoot(nextRoot);
+    setSelectedPath(library.path);
+
+    try {
+      const listing = await api.getLibraryDirectories(library.path);
+      setDirectoryListing(listing);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to list directories');
+    }
+  }
+
+  function handleCancelEdit() {
+    setEditingLibraryId(null);
+    setForm({ ...defaultForm });
+    setFormError('');
   }
 
   async function handleDeleteLibrary(library: Library) {
@@ -223,8 +286,16 @@ export default function Workbench() {
           </div>
         </Panel>
 
-        <Panel title="Register library" subtitle="Create a library from the currently selected mounted directory.">
-          <form className="form-grid" onSubmit={handleCreateLibrary}>
+        <Panel
+          title={editingLibrary ? 'Edit library' : 'Register library'}
+          subtitle={
+            editingLibrary
+              ? 'Update basic library config. Pick another mounted directory if you need to move the source path.'
+              : 'Create a library from the currently selected mounted directory.'
+          }
+          action={editingLibrary ? <button type="button" className="button button-secondary button-compact" onClick={handleCancelEdit}>Cancel edit</button> : null}
+        >
+          <form className="form-grid" onSubmit={handleSubmitLibrary}>
             <label className="field">
               <span className="field-label">Library name</span>
               <input
@@ -241,6 +312,7 @@ export default function Workbench() {
               <select
                 className="select-input"
                 value={form.type}
+                disabled={!!editingLibrary}
                 onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as Library['type'] }))}
               >
                 <option value="book">Books</option>
@@ -253,6 +325,7 @@ export default function Workbench() {
               <span className="field-label">Selected path</span>
               <input className="text-input" value={selectedPath} readOnly />
             </label>
+            {pathConflictMessage ? <p className="form-error">{pathConflictMessage}</p> : null}
 
             <label className="field">
               <span className="field-label">Import policy</span>
@@ -276,9 +349,10 @@ export default function Workbench() {
               <span>Library path is writable for server-side file operations.</span>
             </label>
 
-            <button type="submit" className="button button-primary" disabled={submitting}>
-              {submitting ? 'Creating…' : 'Create library'}
+            <button type="submit" className="button button-primary" disabled={submitting || !!pathConflict}>
+              {submitting ? (editingLibrary ? 'Saving…' : 'Creating…') : (editingLibrary ? 'Save changes' : 'Create library')}
             </button>
+            {formError ? <p className="form-error">{formError}</p> : null}
           </form>
         </Panel>
       </div>
@@ -297,6 +371,11 @@ export default function Workbench() {
                   </div>
                   <div className="row-meta row-actions">
                     <StatusBadge tone="neutral">{library.type}</StatusBadge>
+                    <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? 'writable' : 'read-only'}</StatusBadge>
+                    <StatusBadge tone="neutral">{library.import_policy}</StatusBadge>
+                    <button type="button" className="button button-secondary button-compact" onClick={() => void handleEditLibrary(library)}>
+                      Edit
+                    </button>
                     <button type="button" className="button button-secondary button-compact" onClick={() => void handleScan(library)}>
                       Scan
                     </button>
@@ -343,4 +422,8 @@ export default function Workbench() {
       {error ? <p className="form-error">{error}</p> : null}
     </div>
   );
+}
+
+function isLibraryConflictBody(body: unknown): body is LibraryConflictErrorBody {
+  return !!body && typeof body === 'object' && 'conflict' in body && typeof body.conflict === 'object' && body.conflict !== null;
 }

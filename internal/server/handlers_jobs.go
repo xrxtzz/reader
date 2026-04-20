@@ -23,8 +23,8 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := "SELECT id, type, status, COALESCE(resource_id, ''), COALESCE(library_id, ''), COALESCE(message, ''), created_at, updated_at FROM jobs"
-	args := make([]any, 0, 3)
-	clauses := make([]string, 0, 3)
+	args := make([]any, 0, 4)
+	clauses := make([]string, 0, 4)
 
 	if jobType := r.URL.Query().Get("type"); jobType != "" {
 		clauses = append(clauses, "type = ?")
@@ -37,6 +37,10 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if libraryID := r.URL.Query().Get("library_id"); libraryID != "" {
 		clauses = append(clauses, "library_id = ?")
 		args = append(args, libraryID)
+	}
+	if resourceID := r.URL.Query().Get("resource_id"); resourceID != "" {
+		clauses = append(clauses, "resource_id = ?")
+		args = append(args, resourceID)
 	}
 	if len(clauses) > 0 {
 		query += " WHERE " + joinClauses(clauses)

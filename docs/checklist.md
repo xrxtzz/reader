@@ -76,7 +76,7 @@
 | [x] | 用户可以清楚看到每个挂载目录的健康状态 | E2 | Workbench 已展示 `available / missing / invalid / inaccessible`、可读性说明和错误信息 |
 | [x] | 系统会拒绝与已有 library 完全重复的来源路径 | E1 | 后端已拒绝 exact duplicate |
 | [x] | 系统会拒绝与已有 library 父子重叠的来源路径 | E2 | 后端已拒绝 nested / ancestor overlaps |
-| [-] | 用户在提交前就能避免选择冲突来源路径 | E2 | 后端会拒绝，但前端尚未做预检查和更友好的提示 |
+| [x] | 用户在提交前就能避免选择冲突来源路径 | E2 | Workbench 已做来源路径冲突预检查，create / update 仍由后端最终兜底拒绝 |
 | [ ] | 一个内容库可以聚合多个来源目录 | E5 | 后续能力 |
 
 ### 3.3 Library Management
@@ -85,7 +85,7 @@
 |---|---|---:|---|
 | [x] | 用户可以创建书籍 / 漫画 / 论文三类内容库 | E2 | 已支持 |
 | [x] | 用户可以查看内容库列表 | E1 | 已支持 |
-| [-] | 用户可以修改内容库基础配置 | E2 | 后端已支持，Web 重构后尚未补回编辑 UI |
+| [x] | 用户可以修改内容库基础配置 | E2 | Web Workbench 已补回 name / path / writable / import policy 编辑 |
 | [x] | 用户可以删除内容库 | E1 | 已支持 |
 | [x] | 用户可以声明内容库是否允许写入 | E1 | writable 已接入 |
 | [x] | 用户可以声明导入策略 | E1 | import policy 已接入 |
@@ -139,12 +139,12 @@
 | [x] | 系统会记录当前元数据来源 | E1 | `metadata_source` 已落库 |
 | [x] | 用户可以锁定本地元数据覆盖 | E1 | 已有基础字段 |
 | [-] | 锁定状态会在自动抓取和手动刷新时被一致遵守 | E2 | 自动抓取已尊重锁定；手动 refresh job 化后也会在入队前和执行时校验，仍需补更多边界验证 |
-| [-] | 用户可以清楚看到元数据来源与当前状态 | E2 | 部分已有，表达不完整 |
+| [-] | 用户可以清楚看到元数据来源与当前状态 | E2 | Workbench 已有 jobs 视图，三类 detail 页面已展示 `metadata_source` 与最新 refresh 状态，但整体表达仍不完整 |
 | [x] | 实例可以按配置启用/禁用具体 metadata provider | E2 | `metadata.providers` 现在会真实控制注册，未启用的 provider 不会被命中 |
 | [x] | 实例可以按配置调整多 provider 的优先级顺序 | E2 | 已按 `metadata.providers` 顺序注册并命中 cache |
 | [-] | provider 限流策略可以被实例配置 | E2 | 当前只对 Douban 暴露了 rate limit |
-| [-] | 用户可以查看元数据刷新历史和结果 | E2 | 通用 jobs 已能看到 `metadata_refresh` 的状态流转，但还没有内容侧历史视图和结果摘要 |
-| [-] | 用户可以感知 provider 失败或限流 | E2 | 失败原因现在会落到后台 job message，但 Web 还没有完整表达，限流也不是结构化状态 |
+| [-] | 用户可以查看元数据刷新历史和结果 | E2 | 通用 jobs 已能看到 `metadata_refresh` 的状态流转，detail 页面 admin 也能看到最新一条结果，但还没有完整历史视图和结果摘要 |
+| [-] | 用户可以感知 provider 失败或限流 | E2 | Workbench 和 detail 页面已能显示最新 job message，但限流仍不是结构化状态 |
 
 ### 3.6 Background Work Visibility
 
@@ -183,7 +183,7 @@
 | [x] | 书籍有独立 detail 页面 | E5 | 新 Web 基线已补上 |
 | [x] | 漫画有独立 detail 页面 | E2 | 已实现 |
 | [x] | 论文有独立 detail 页面 | E5 | 新 Web 基线已补上 |
-| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 已有统一骨架，但 resume / organization 仍缺失 |
+| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 已统一接入 metadata panel，但 resume / organization 仍缺失 |
 
 ### 3.9 Reading Access
 
@@ -266,10 +266,10 @@
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
 | [-] | 管理员可以管理用户 | E2 | 当前 Workbench 先恢复可见性，增删改 UI 待补 |
-| [-] | 管理员可以管理内容库 | E2 | 已恢复 create / scan / delete，edit 仍待补 |
+| [x] | 管理员可以管理内容库 | E2 | Workbench 已恢复 create / edit / scan / delete 基线 |
 | [x] | 管理员可以从已挂载目录中选择内容来源 | E2 | 已实现最小版本 |
 | [x] | 管理员可以查看 jobs | E3 | Workbench 已接入 |
-| [-] | 管理端可以查看挂载和来源健康状态 | E2 | 后端已提供更细状态，Workbench 仍只消费基础字段 |
+| [x] | 管理端可以查看挂载和来源健康状态 | E2 | Workbench 已展示详细 source status、可读性说明和错误信息 |
 | [-] | 管理页整体体验达到工作台级别 | E5 | 已有新 workbench 基线，但能力面仍偏薄 |
 
 ### 4.4 Reading Journeys
@@ -279,6 +279,9 @@
 | [x] | Web 端具备书籍 detail surface | E2 | 已实现 |
 | [x] | Web 端具备论文 detail surface | E2 | 已实现 |
 | [x] | Web 端具备漫画 detail + chapter preview surface | E2 | 已实现 |
+| [x] | Web 端 detail 页面会展示当前 metadata source | E1 | 书籍 / 漫画 / 论文 detail 已统一展示 |
+| [x] | 管理员可以在 detail 页面触发 metadata refresh | E2 | 三类 detail 已统一接入 refresh action |
+| [-] | 管理员可以在 detail 页面查看 metadata refresh 历史结果 | E2 | 当前只展示最新一条 refresh job/message，没有完整历史列表 |
 | [-] | 书籍遵循 browse -> detail -> read | E5 | detail 已有，专用 reader 待重做 |
 | [-] | 论文遵循 browse -> detail -> read | E5 | detail 已有，reader shell 仍需统一 |
 | [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 新骨架已统一方向，阅读层仍不齐 |

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
+import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
 import type { Paper, PaperCitation } from '../api/client';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 
@@ -88,7 +89,6 @@ export default function PaperDetail() {
             <div className="context-pill-row">
               {paper.year ? <StatusBadge tone="neutral">{paper.year}</StatusBadge> : null}
               {paper.venue ? <StatusBadge tone="neutral">{paper.venue}</StatusBadge> : null}
-              {paper.metadata_source ? <StatusBadge tone="info">{paper.metadata_source}</StatusBadge> : null}
             </div>
             <p className="detail-text">{paper.abstract || 'No abstract captured yet for this paper.'}</p>
             <dl className="detail-list">
@@ -126,6 +126,12 @@ export default function PaperDetail() {
           </div>
         )}
       </Panel>
+
+      <ContentMetadataPanel
+        metadataSource={paper.metadata_source}
+        resourceId={paperId}
+        onRefresh={() => api.refreshPaperMetadata(paperId)}
+      />
 
       {error ? <p className="form-error">{error}</p> : null}
     </div>

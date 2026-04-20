@@ -33,12 +33,107 @@ describe('api client', () => {
       type: 'metadata_refresh',
       status: 'running',
       libraryId: 'library-1',
+      resourceId: 'paper-1',
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/jobs?type=metadata_refresh&status=running&library_id=library-1');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/jobs?type=metadata_refresh&status=running&library_id=library-1&resource_id=paper-1');
     expect(jobs[0]?.type).toBe('metadata_refresh');
     expect(jobs[0]?.message).toBe('Fetching metadata from provider');
+  });
+
+  it('posts metadata refresh requests to the content-specific refresh endpoints', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 'queued',
+            job_id: 'job-book-1',
+            resource_id: 'book-1',
+          } satisfies MetadataRefreshAck),
+          { status: 202, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 'accepted',
+            job_id: 'job-manga-1',
+            resource_id: 'manga-1',
+          } satisfies MetadataRefreshAck),
+          { status: 202, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            status: 'queued',
+            job_id: 'job-paper-1',
+            resource_id: 'paper-1',
+          } satisfies MetadataRefreshAck),
+          { status: 202, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [bookAck, mangaAck, paperAck] = await Promise.all([
+      api.refreshBookMetadata('book-1'),
+      api.refreshMangaMetadata('manga-1'),
+      api.refreshPaperMetadata('paper-1'),
+    ]);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/books/book-1/metadata/refresh');
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'POST' });
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/manga/manga-1/metadata/refresh');
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'POST' });
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/v1/papers/paper-1/metadata/refresh');
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: 'POST' });
+    expect(bookAck.job_id).toBe('job-book-1');
+    expect(mangaAck.status).toBe('accepted');
+    expect(paperAck.resource_id).toBe('paper-1');
+  });
+
+  it('updates libraries through the existing put endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'library-1',
+          name: 'Books Revised',
+          type: 'book',
+          path: '/media/books',
+          scan_mode: 'manual',
+          writable: true,
+          import_policy: 'copy',
+          created_at: '2026-04-20T00:00:00Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const library = await api.updateLibrary('library-1', {
+      name: 'Books Revised',
+      path: '/media/books',
+      writable: true,
+      import_policy: 'copy',
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/libraries/library-1');
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({
+        name: 'Books Revised',
+        path: '/media/books',
+        writable: true,
+        import_policy: 'copy',
+      }),
+    });
+    expect(library.name).toBe('Books Revised');
+    expect(library.import_policy).toBe('copy');
   });
 
   it('keeps library source, job list, and job ack types aligned with the documented contract', () => {

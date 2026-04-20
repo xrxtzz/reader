@@ -1,0 +1,131 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { api } from '../api/client';
+import { useAuthStore } from '../store/auth';
+import BookDetail from './BookDetail';
+
+const initialAuthState = useAuthStore.getState();
+
+const baseBook = {
+  id: 'book-1',
+  library_id: 'library-1',
+  title: 'Test Book',
+  author: 'A. Reader',
+  format: 'pdf',
+  file_size: 1024,
+  added_at: '2026-04-20T00:00:00Z',
+  metadata_source: 'openlibrary',
+};
+
+function renderBookDetail() {
+  render(
+    <MemoryRouter initialEntries={['/books/book-1']}>
+      <Routes>
+        <Route path="/books/:bookId" element={<BookDetail />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('BookDetail metadata refresh', () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      ...initialAuthState,
+      isAuthenticated: true,
+      isReady: true,
+      user: {
+        id: 'admin-1',
+        username: 'admin',
+        role: 'admin',
+        created_at: '2026-04-20T00:00:00Z',
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useAuthStore.setState(initialAuthState);
+  });
+
+  it('shows metadata source and the latest metadata refresh job for admins', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue(baseBook);
+    const getJobsSpy = vi.spyOn(api, 'getJobs').mockResolvedValue([
+      {
+        id: 'job-old',
+        type: 'metadata_refresh',
+        status: 'running',
+        resource_id: 'book-1',
+        library_id: 'library-1',
+        message: 'Older refresh attempt',
+        created_at: '2026-04-20T00:00:00Z',
+        updated_at: '2026-04-20T00:01:00Z',
+      },
+      {
+        id: 'job-new',
+        type: 'metadata_refresh',
+        status: 'failed',
+        resource_id: 'book-1',
+        library_id: 'library-1',
+        message: 'Provider throttled the request',
+        created_at: '2026-04-20T00:02:00Z',
+        updated_at: '2026-04-20T00:03:00Z',
+      },
+    ]);
+
+    renderBookDetail();
+
+    expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
+    expect(screen.getAllByText('openlibrary').length).toBeGreaterThan(0);
+    expect(await screen.findByText('Provider throttled the request')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh metadata' })).toBeInTheDocument();
+    expect(getJobsSpy).toHaveBeenCalledWith({
+      type: 'metadata_refresh',
+      resourceId: 'book-1',
+    });
+  });
+
+  it('queues a metadata refresh and surfaces the refresh ack on the detail page', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue(baseBook);
+    vi.spyOn(api, 'getJobs').mockResolvedValue([]);
+    const refreshSpy = vi.spyOn(api, 'refreshBookMetadata').mockResolvedValue({
+      status: 'accepted',
+      job_id: 'job-refresh-1',
+      resource_id: 'book-1',
+    });
+
+    renderBookDetail();
+
+    const button = await screen.findByRole('button', { name: 'Refresh metadata' });
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(refreshSpy).toHaveBeenCalledWith('book-1');
+    });
+    expect(await screen.findByText('Request accepted · job job-refresh-1')).toBeInTheDocument();
+  });
+
+  it('hides refresh controls from non-admin users', async () => {
+    useAuthStore.setState({
+      ...initialAuthState,
+      isAuthenticated: true,
+      isReady: true,
+      user: {
+        id: 'user-1',
+        username: 'reader',
+        role: 'user',
+        created_at: '2026-04-20T00:00:00Z',
+      },
+    });
+
+    vi.spyOn(api, 'getBook').mockResolvedValue(baseBook);
+    const getJobsSpy = vi.spyOn(api, 'getJobs').mockResolvedValue([]);
+
+    renderBookDetail();
+
+    expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
+    expect(screen.getAllByText('openlibrary').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Refresh metadata' })).not.toBeInTheDocument();
+    expect(getJobsSpy).not.toHaveBeenCalled();
+  });
+});

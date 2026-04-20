@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Book } from '../api/client';
+import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 
 function fileSize(bytes: number) {
@@ -98,7 +99,6 @@ export default function BookDetail() {
               <div className="context-pill-row">
                 <StatusBadge tone="neutral">{book.format.toUpperCase()}</StatusBadge>
                 {book.publisher ? <StatusBadge tone="neutral">{book.publisher}</StatusBadge> : null}
-                {book.metadata_source ? <StatusBadge tone="info">{book.metadata_source}</StatusBadge> : null}
               </div>
               <p className="detail-text">{book.description || 'No description captured yet for this title.'}</p>
               <dl className="detail-list">
@@ -127,6 +127,12 @@ export default function BookDetail() {
           )}
         </Panel>
       </div>
+
+      <ContentMetadataPanel
+        metadataSource={book.metadata_source}
+        resourceId={bookId}
+        onRefresh={() => api.refreshBookMetadata(bookId)}
+      />
 
       {error ? <p className="form-error">{error}</p> : null}
     </div>

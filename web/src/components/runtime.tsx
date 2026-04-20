@@ -1,14 +1,7 @@
 import type { Job, LibrarySource } from '../api/client';
 import { EmptyState, StatusBadge } from './ui';
-
-type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value));
-}
+import { formatJobType, formatTimestamp, jobContext, jobStatusTone } from './job-ui';
+import type { BadgeTone } from './job-ui';
 
 function sourceStatusTone(status: LibrarySource['status']): BadgeTone {
   switch (status) {
@@ -46,29 +39,6 @@ function sourceStatusFacts(source: LibrarySource) {
     source.is_directory ? 'directory' : 'not a directory',
     source.accessible ? 'readable' : 'not readable',
   ].join(' · ');
-}
-
-function jobStatusTone(status: Job['status']): BadgeTone {
-  switch (status) {
-    case 'succeeded':
-      return 'success';
-    case 'failed':
-      return 'danger';
-    case 'running':
-      return 'warning';
-    case 'queued':
-      return 'info';
-    default:
-      return 'neutral';
-  }
-}
-
-function formatJobType(type: Job['type']) {
-  return type.replace(/_/g, ' ');
-}
-
-function jobContext(job: Job) {
-  return job.library_id || job.resource_id || 'No resource attached';
 }
 
 export function LibrarySourceList({
@@ -130,7 +100,7 @@ export function JobList({
             <StatusBadge tone={jobStatusTone(job.status)}>
               {job.status}
             </StatusBadge>
-            <span>{formatDate(job.updated_at)}</span>
+            <span>{formatTimestamp(job.updated_at)}</span>
           </div>
         </div>
       ))}
