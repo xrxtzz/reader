@@ -8,6 +8,9 @@
 >
 > - `core-design.md`：产品核心设计与目标架构
 > - `roadmap.md`：阶段路线图、范围与退出条件
+> - `platform-contract.md`：平台领域模型与能力面
+> - `interface-schema.md`：目标 payload / schema 草稿
+> - `server-architecture.md`：自托管服务端的存储、挂载、处理链路
 
 ---
 
@@ -20,6 +23,9 @@
 - 标签、书架、元数据、书签都做了，但没有整合成一套主路径
 - 阅读器能力不少，但像四个独立工具，不像一个系统
 - 管理、搜索、书库页面都更像“能工作”，还不是“设计完成”
+- “当前仓库只维护 backend + web，但未来产品会有独立客户端” 这层边界还没有在文档和任务里写清楚
+- 当前实现还不完整，不能把现有返回结构直接当成最终产品契约
+- 自托管前提下的内容接入、存储、挂载、处理链路还没有被稳定定义
 
 当前阶段的目标应该是提升一致性，而不是继续平铺新功能。
 
@@ -46,6 +52,24 @@
 - [ ] 把展示组件和 API 编排逻辑拆开
 - [ ] 规范 summary payload 与 detail payload 的前后端类型边界
 - [ ] 系统性清理页面里重复的大段 Tailwind 样式字符串
+
+### P0. 仓库边界与平台契约
+
+- [ ] 在设计和文档中明确：当前仓库 = backend + web reference client
+- [ ] 在设计和文档中明确：未来 iOS / Android / 阅读器客户端可以独立仓库推进
+- [ ] 清理“只为当前 Web 页面成立”的接口和资源命名假设
+- [ ] 明确哪些能力属于平台契约，哪些能力属于 Web 专属实现
+
+### P0. 自托管内容接入与存储模型
+
+- [ ] 在设计和文档中明确：平台只管理用户自备内容，不提供电子阅读材料资源
+- [ ] 新增并维护服务端架构文档，写清楚 storage / mount / ingest / processing contract
+- [ ] 约定 app-managed data root 与 user-provided library roots 的职责边界
+- [ ] 约定 Docker / 本地部署下 library path 必须是 container-visible 路径
+- [ ] 约定数据库里的内容定位优先使用 `library_id + relative_path + file fingerprint`
+- [ ] 定义 upload / scan / manual import 的统一 intake pipeline
+- [ ] 定义 staging、derived、quarantine、search、db 的目录职责
+- [ ] 定义重复内容、冲突、失败重试、隔离区的基础策略
 
 ### P1. 内容信息架构
 
@@ -92,7 +116,8 @@
 - [ ] 增加书库扫描状态、最近扫描时间、失败反馈
 - [ ] 更清楚地展示书库配置，包括 `scan_mode` 和路径校验
 - [ ] 给创建、更新、删除操作补充明确反馈
-- [ ] 为元数据刷新状态和未来后台任务预留运维面板
+- [ ] 为上传 / 导入 / metadata / processing 任务提供统一运维面板
+- [ ] 展示挂载可用性、目录校验、失败文件和隔离区入口
 
 ---
 
@@ -116,14 +141,19 @@
 - [ ] 统一 books、manga、papers、search 的分页协议
 - [ ] 重整前端的跨类型链接生成与内容跳转辅助
 - [ ] 为内容编辑与组织动作补齐更稳的授权和错误边界
+- [ ] 梳理 auth / progress / bookmark / content identity 的平台中立语义
+- [x] 新增 `docs/platform-contract.md`，沉淀面向未来独立客户端的领域模型 / 能力面 / 平台契约草稿
+- [x] 新增 `docs/interface-schema.md`，沉淀目标 payload / envelope / interface schema 草稿
+- [ ] 把 Web 本地实现细节从通用接口约定中剥离出去
 
 ### P2. 扫描与导入链路
 
 - [ ] 为扫描、元数据、缩略图、全文提取引入后台任务模型
 - [ ] 不再只做 fire-and-forget，要有任务状态落库
-- [ ] 设计 Web 端上传/导入流程
+- [ ] 落地 Web 端上传 / 导入流程
 - [ ] 补齐重扫后的重复内容与冲突处理策略
 - [ ] 优化 watcher 对嵌套目录和短时间频繁更新的处理
+- [ ] 建立派生资源重建与垃圾回收策略
 
 ### P2. 视觉打磨与性能
 
@@ -138,7 +168,9 @@
 - [ ] 增加真正可用的 `README.md`
 - [ ] 增加 API 文档或 OpenAPI 草稿
 - [ ] 补充书籍、漫画、论文的扫描约定文档
+- [x] 新增 `docs/server-architecture.md`，沉淀自托管服务端的 storage / mount / ingest / processing 设计
 - [ ] 补充 metadata provider 行为和限流说明
+- [x] 增加客户端接入文档，说明 Web / 原生客户端 / 阅读器平台的对接边界
 
 ---
 
@@ -151,6 +183,7 @@
 - [ ] 增加按书库、作者、标签导航的 OPDS 目录
 - [ ] 验证 KOReader 等 OPDS 客户端兼容性
 - [ ] 如有必要，补充书架、标签、进度的导入导出能力
+- [ ] 明确未来独立仓库中的 iOS / Android / 阅读器客户端能力矩阵
 
 ### P3. 格式与处理能力扩展
 
@@ -173,8 +206,9 @@
 
 这些方向现在不是主线，不应该干扰当前重构阶段：
 
-- [ ] 原生 iOS app
-- [ ] 原生 Android app
+- [ ] 在当前仓库内维护原生 iOS app 代码
+- [ ] 在当前仓库内维护原生 Android app 代码
+- [ ] 把所有客户端代码强行塞进一个 monorepo
 - [ ] 面向移动端的离线优先同步体系
 - [ ] 插件生态或自动化市场
 - [ ] 在信息架构稳定前继续堆新功能面
@@ -189,3 +223,5 @@
 - [ ] 阅读器体验像一个产品，而不是四套分散工具
 - [ ] 管理与扫描流程能清楚表达系统状态
 - [ ] 后续功能开发不需要每次重新发明页面结构
+- [ ] 当前仓库被清楚定义为“后端平台 + Web reference client”，不会阻塞未来独立客户端
+- [ ] 自托管内容接入、处理和存储布局有稳定约定，不再只存在于代码细节里

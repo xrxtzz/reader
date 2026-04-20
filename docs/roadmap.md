@@ -8,16 +8,25 @@
 
 项目当前最不缺的是“可以继续加的功能点”，最缺的是稳定的产品形态。
 
+同时要明确仓库边界：
+
+- 当前仓库负责 backend + web reference client
+- 未来 iOS / Android / 电子阅读器客户端可以放在独立仓库
+- 但当前仓库需要提前提供稳定的平台接口，而不是把后端做成 Web 私有实现
+
 因此接下来的顺序应该是：
 
 1. 先修产品结构
-2. 再统一页面与阅读器模型
-3. 再把已有能力接入主路径
-4. 最后再深化搜索、metadata、导入和外部接口
+2. 再稳定自托管服务端的内容接入、存储与处理基线
+3. 再统一页面与阅读器模型
+4. 再把已有能力接入主路径
+5. 最后再深化搜索、metadata 和外部接口
 
 这和旧规划最大的不同是：
 
 不能再把所有“还没做的东西”都视为同一种任务。
+
+路线图也不应被当前实现反向限定。当前代码只代表“已落地的第一版”，不是目标产品边界。
 
 ---
 
@@ -41,6 +50,8 @@
 - 搜索结果的数据模型
 - tags / shelves / bookmarks 在主路径中的接入
 - admin 与 scan state 的表达能力
+- 面向未来独立客户端的接口边界与文档表达
+- 自托管场景下的 storage / mount / upload / import / processing 约定
 
 ---
 
@@ -58,6 +69,9 @@
 - 新增 `docs/core-design.md`
 - 新增 `docs/roadmap.md`
 - 新增 `docs/README.md`
+- 新增 `docs/platform-contract.md`
+- 新增 `docs/interface-schema.md`
+- 新增 `docs/server-architecture.md`
 
 #### 退出条件
 
@@ -97,7 +111,37 @@
 
 ---
 
-### M2. 内容主路径统一
+### M2. 服务端内容接入与存储基线
+
+#### 目标
+
+把“用户自备内容如何进入系统、如何被处理、如何在 Docker / 自托管环境中被消费”从隐式实现提升为稳定架构。
+
+#### 范围
+
+- 内容来源模型
+- Docker / 本地部署挂载约定
+- app-managed data root 设计
+- upload / import / scan intake pipeline
+- 基础 job state
+
+#### 关键任务
+
+- 明确平台不提供内容，所有内容都来自用户挂载或上传
+- 定义 library roots、staging、derived、search、db、quarantine 的目录 contract
+- 约定 library path 使用 container-visible 路径，而不是宿主机随意路径
+- 约定数据库中的内容定位使用 `library + relative path + fingerprint`
+- 为 scan / upload / import / processing 建立统一 job flow
+
+#### 退出条件
+
+- 自托管部署和 Docker 挂载约定可以被文档准确描述
+- 内容接入和处理不再依赖读代码猜路径
+- 服务端具备清晰的一阶 ingest / storage 语义
+
+---
+
+### M3. 内容主路径统一
 
 #### 目标
 
@@ -126,7 +170,7 @@
 
 ---
 
-### M3. 阅读器系统统一
+### M4. 阅读器系统统一
 
 #### 目标
 
@@ -155,7 +199,7 @@
 
 ---
 
-### M4. 搜索与组织能力重构
+### M5. 搜索与组织能力重构
 
 #### 目标
 
@@ -184,7 +228,7 @@
 
 ---
 
-### M5. 管理、扫描与导入链路
+### M6. 管理、扫描与导入链路
 
 #### 目标
 
@@ -195,24 +239,55 @@
 - admin workspace 重做
 - scan state 可见化
 - job state 基础模型
-- 未来 upload/import 设计
+- ingest / upload / import / processing 观测面
 
 #### 关键任务
 
 - 展示扫描状态和时间戳
 - 提升创建 / 删除 / 更新动作反馈
-- 建立后台任务模型
-- 为上传 / 导入流程预留清晰设计
+- 建立后台任务模型和失败反馈
+- 展示上传 / 导入 / processing 的进度与结果
+- 提供路径校验、挂载检查、隔离区入口
 
 #### 退出条件
 
 - 管理员能看到系统正在做什么
 - scan 与 metadata 动作具备明确状态
-- 项目开始从 fire-and-forget 走向可运维 job flow
+- upload / import / processing 进入可运维 job flow
 
 ---
 
-### M6. Metadata 与 Search 深化
+### M7. 多端接入准备
+
+#### 目标
+
+在不把原生客户端代码塞进当前仓库的前提下，让这个仓库成为未来多端产品的稳定平台底座。
+
+#### 范围
+
+- auth / progress / bookmark / search 契约整理
+- API summary / detail 边界稳定化
+- OPDS 扩展方向明确
+- client-facing 文档补齐
+
+#### 关键任务
+
+- 梳理 Web 专属假设与平台通用契约的边界
+- 文档化 auth、progress、bookmark、content identity 的语义
+- 产出并维护 `docs/platform-contract.md`
+- 产出并维护 `docs/interface-schema.md`
+- 让未来 iOS / Android / 阅读器客户端不必通过读 Web 代码猜接口
+- 明确 OPDS 与自定义 API 在客户端生态中的分工
+
+#### 退出条件
+
+- 当前仓库可以被描述为“后端平台 + Web 参考实现”
+- 独立仓库中的客户端可以基于文档和稳定接口启动开发
+- 关键资源模型不再只对当前 Web 页面成立
+
+---
+
+### M8. Metadata 与 Search 深化
 
 #### 目标
 
@@ -240,7 +315,7 @@
 
 ---
 
-### M7. 外部接口与整体打磨
+### M9. 外部接口与整体打磨
 
 #### 目标
 
@@ -270,13 +345,13 @@
 
 ## 4. 明确不在近期主线上的方向
 
-- 原生 iOS app
-- 原生 Android app
+- 在当前仓库内直接编写原生 iOS app
+- 在当前仓库内直接编写原生 Android app
 - 离线优先同步体系
 - 在主路径稳定前就铺开复杂格式转换管线
 - 绕开设计系统和页面重构直接扩展新功能面
 
-这些方向不是无价值，而是不应该和当前重构阶段争抢优先级。
+这些方向不是无价值，而是不应该和当前重构阶段争抢优先级。未来独立仓库中的客户端实现应建立在当前仓库平台契约稳定之后。
 
 ---
 
