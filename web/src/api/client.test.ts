@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from './client';
-import type { Job, JobListResponse, LibrarySource, MetadataRefreshAck, ReadingProgress, ScanLibraryAck } from './client';
+import { api, bookReadPath } from './client';
+import type { BatchReadingProgressMap, Job, JobListResponse, LibrarySource, MetadataRefreshAck, ReadingProgress, ScanLibraryAck } from './client';
 
 describe('api client', () => {
   afterEach(() => {
@@ -140,6 +140,30 @@ describe('api client', () => {
     expect(result.status).toBe('ok');
   });
 
+  it('reads batch progress for continue-reading surfaces', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          'book-1': {
+            content_type: 'book',
+            content_id: 'book-1',
+            progress: 0.42,
+            position: '{"kind":"epub_cfi","cfi":"epubcfi(/6/2[chapter]!/4/2/8)"}',
+            is_finished: false,
+          },
+        } satisfies BatchReadingProgressMap),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await api.getBatchProgress('book', ['book-1', 'book-2']);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/progress/batch/book?ids=book-1%2Cbook-2');
+    expect(result['book-1']?.progress).toBe(0.42);
+  });
+
   it('updates libraries through the existing put endpoint', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
@@ -217,5 +241,9 @@ describe('api client', () => {
     expect(jobs[0]?.type).toBe('metadata_refresh');
     expect(scanAck.resource_id).toBe('library-1');
     expect(metadataAck.status).toBe('accepted');
+  });
+
+  it('builds the shared reader route for supported books', () => {
+    expect(bookReadPath('book-1')).toBe('/books/book-1/read');
   });
 });

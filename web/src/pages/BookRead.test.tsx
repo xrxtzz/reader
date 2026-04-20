@@ -104,9 +104,12 @@ describe('BookRead', () => {
         created_at: '2026-04-20T00:00:00Z',
       },
     });
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1000);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200);
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     useAuthStore.setState(initialAuthState);
   });
@@ -192,5 +195,119 @@ describe('BookRead', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(prevMock).toHaveBeenCalledTimes(1);
     expect(nextMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores a PDF page and persists page-based navigation', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'PDF Fixture',
+      author: 'Reader',
+      format: 'pdf',
+      file_size: 2048,
+      page_count: 10,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.4,
+      position: JSON.stringify({
+        kind: 'pdf_page',
+        page: 4,
+      }),
+      is_finished: false,
+    });
+    const updateProgress = vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'PDF Fixture' })).toBeInTheDocument();
+    const frame = screen.getByTitle('PDF Fixture');
+    await waitFor(() => {
+      expect(frame.getAttribute('src')).toBe('/api/v1/books/book-1/stream?token=token-123#page=4');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenCalledWith('book', 'book-1', {
+        progress: 0.5,
+        position: JSON.stringify({
+          kind: 'pdf_page',
+          page: 5,
+        }),
+        is_finished: false,
+      });
+    });
+
+    await waitFor(() => {
+      expect(frame.getAttribute('src')).toBe('/api/v1/books/book-1/stream?token=token-123#page=5');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenLastCalledWith('book', 'book-1', {
+        progress: 0.4,
+        position: JSON.stringify({
+          kind: 'pdf_page',
+          page: 4,
+        }),
+        is_finished: false,
+      });
+    });
+  });
+
+  it('loads TXT content, restores scroll position, and saves scroll_ratio after scrolling', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'TXT Fixture',
+      author: 'Reader',
+      format: 'txt',
+      file_size: 512,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.25,
+      position: JSON.stringify({
+        kind: 'scroll_ratio',
+        scroll_ratio: 0.25,
+      }),
+      is_finished: false,
+    });
+    const updateProgress = vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('First line\nSecond line\nThird line'));
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'TXT Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith('/api/v1/books/book-1/stream?token=token-123');
+    });
+
+    expect(await screen.findByText(/First line/)).toBeInTheDocument();
+    const surface = screen.getByLabelText('TXT reader');
+    await waitFor(() => {
+      expect(surface.scrollTop).toBe(200);
+    });
+
+    surface.scrollTop = 400;
+    fireEvent.scroll(surface);
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenCalledWith('book', 'book-1', {
+        progress: 0.5,
+        position: JSON.stringify({
+          kind: 'scroll_ratio',
+          scroll_ratio: 0.5,
+        }),
+        is_finished: false,
+      });
+    });
   });
 });

@@ -8,7 +8,6 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ./config:/config
       - ./data:/data
       - /path/to/books:/books:ro
       - /path/to/manga:/manga:ro
@@ -17,5 +16,6 @@ services:
       - READER_JWT_SECRET=change-me-to-a-random-string
       - READER_ADMIN_USER=admin
       - READER_ADMIN_PASS=changeme
+      - READER_MEDIA_ROOTS=/books,/manga,/papers
     restart: unless-stopped
     mem_limit: 512m

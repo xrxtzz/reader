@@ -566,6 +566,27 @@ img {
   overflow: hidden;
 }
 
+.pdf-stage {
+  min-height: 38rem;
+}
+
+.txt-stage {
+  min-height: 38rem;
+  max-height: 42rem;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: #fffdf7;
+  padding: 1.25rem 1.5rem;
+}
+
+.txt-stage-content {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.8;
+  color: var(--text-primary);
+  font-family: "Iowan Old Style", "Palatino Linotype", "Noto Serif SC", serif;
+}
+
 .page-strip {
   display: grid;
   gap: 1rem;

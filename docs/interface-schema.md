@@ -867,7 +867,7 @@ interface MangaPagePosition {
 
 4. shelf detail 已经是 `{ shelf, items }`，但前端模型还没完全统一
 
-5. progress / bookmark 的 position schema 仍然主要靠代码隐式约定
+5. progress / bookmark 的 position schema 已在书籍 EPUB / PDF / TXT 上开始落到显式约定，但其他内容类型和更多客户端仍未完全收敛
 
 6. library payload 夹带了 admin / ops 信息，普通客户端边界不够清晰
 

@@ -60,8 +60,8 @@
 | [x] | 用户可以自部署服务端实例 | E2 | 已有 Docker 和本地运行形态 |
 | [x] | 用户可以配置实例运行时工作目录 | E1 | runtime root 语义已接入 |
 | [x] | 用户可以声明媒体挂载目录列表 | E1 | media roots 语义已接入 |
-| [-] | Docker 示例能清楚体现 runtime 与 media mounts 的分离 | E1 | 需要继续收口示例与文档 |
-| [-] | 本地调试与 Docker 使用同一套路径语义 | E2 | 语义已定，体验还可继续优化 |
+| [x] | Docker 示例能清楚体现 runtime 与 media mounts 的分离 | E1 | compose 已收口为 `./data:/data` + media mounts，并显式声明 `READER_MEDIA_ROOTS` |
+| [x] | 本地调试与 Docker 使用同一套路径语义 | E2 | 默认都围绕 runtime root 工作，并从 `${runtime_root}/config/config.yaml` 读取可选配置 |
 | [ ] | 部署文档能完整说明典型家庭服务器 / NAS 用法 | E2 | 仍需补齐 |
 
 ### 3.2 User-Owned Content Sources
@@ -172,7 +172,7 @@
 | [x] | 用户可以搜索跨类型内容 | E2 | 已支持 |
 | [-] | 搜索结果在打开前就足够有信息量 | E3 | 当前结果仍然过薄 |
 | [ ] | 用户可以按 facet / 条件进一步探索内容 | E3 | 未实现 |
-| [ ] | 用户可以看到 continue reading | E3 | 未实现 |
+| [-] | 用户可以看到 continue reading | E3 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
 | [ ] | 用户可以看到 recent additions / recent activity | E3 | 未实现 |
 | [ ] | 用户可以搜索全文内容 | E5 | 未实现 |
 
@@ -183,18 +183,18 @@
 | [x] | 书籍有独立 detail 页面 | E5 | 新 Web 基线已补上 |
 | [x] | 漫画有独立 detail 页面 | E2 | 已实现 |
 | [x] | 论文有独立 detail 页面 | E5 | 新 Web 基线已补上 |
-| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 已统一接入 metadata panel，但 resume / organization 仍缺失 |
+| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 已统一接入 metadata panel，书籍 EPUB/PDF/TXT 已补 resume action，但 organization 仍缺失 |
 
 ### 3.9 Reading Access
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
 | [x] | 用户可以阅读 EPUB | E3 | Web 已补上最小 EPUB reader route，可在线打开 server stream 并保存 CFI-based 进度 |
-| [x] | 用户可以阅读 PDF | E3 | Paper detail 和部分 book stream 仍可在浏览器内阅读 |
-| [x] | 用户可以阅读 TXT | E2 | 当前通过浏览器原生文本流阅读 |
+| [x] | 用户可以阅读 PDF | E3 | 书籍 PDF 已补共享 reader route 和 page-based resume，论文仍待统一到同一 reader shell |
+| [x] | 用户可以阅读 TXT | E2 | 书籍 TXT 已补共享 reader route 和 scroll-ratio-based resume |
 | [x] | 用户可以阅读漫画章节 | E3 | Manga detail 已提供页面条带式阅读 |
 | [x] | 用户可以下载原始文件 | E1 | 后端已支持 |
-| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 当前仍不统一 |
+| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 已补第一版 shared reader shell，论文与漫画仍未统一 |
 
 ### 3.10 Reading Continuity
 
@@ -204,8 +204,8 @@
 | [x] | 系统支持批量读取阅读进度 | E1 | 已实现 |
 | [x] | 用户可以创建书签 | E2 | 已实现 |
 | [x] | 用户可以删除书签 | E1 | 已实现 |
-| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | EPUB 已落到 CFI-based position，其他格式仍需继续收敛 |
-| [-] | 用户可以从首页和详情页恢复阅读 | E2 | EPUB detail 已能进入 reader 并恢复已保存位置，首页 continue reading 仍未实现 |
+| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | 书籍 EPUB/PDF/TXT 已落到 `epub_cfi` / `pdf_page` / `scroll_ratio`，其他内容类型仍需继续收敛 |
+| [-] | 用户可以从首页和详情页恢复阅读 | E2 | 书籍 EPUB/PDF/TXT 已支持从 detail 和 dashboard continue reading，但还不是跨类型完整方案 |
 
 ### 3.11 Organization
 
@@ -258,7 +258,7 @@
 |---|---|---:|---|
 | [x] | 首页可以进入各内容库 | E1 | 已实现 |
 | [x] | 首页是 dashboard，而不是简单入口页 | E3 | 已完成第一版 |
-| [ ] | 首页可以展示 continue reading | E2 | 未实现 |
+| [-] | 首页可以展示 continue reading | E2 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
 | [ ] | 首页可以展示 recent additions / activity | E2 | 未实现 |
 
 ### 4.3 Admin Experience
@@ -282,7 +282,7 @@
 | [x] | Web 端 detail 页面会展示当前 metadata source | E1 | 书籍 / 漫画 / 论文 detail 已统一展示 |
 | [x] | 管理员可以在 detail 页面触发 metadata refresh | E2 | 三类 detail 已统一接入 refresh action |
 | [-] | 管理员可以在 detail 页面查看 metadata refresh 历史结果 | E2 | 当前只展示最新一条 refresh job/message，没有完整历史列表 |
-| [-] | 书籍遵循 browse -> detail -> read | E5 | EPUB 书籍已跑通最小 read 路径，其他书籍格式仍主要依赖 fallback |
+| [x] | 书籍遵循 browse -> detail -> read | E5 | EPUB/PDF/TXT 书籍已统一到 detail -> shared reader route |
 | [-] | 论文遵循 browse -> detail -> read | E5 | detail 已有，reader shell 仍需统一 |
 | [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 新骨架已统一方向，阅读层仍不齐 |
 

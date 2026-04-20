@@ -1,15 +1,27 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api/client';
-import type { Job, Library } from '../api/client';
+import { api, bookReadPath } from '../api/client';
+import type { Book, Job, Library, ReadingProgress } from '../api/client';
 import { JobList } from '../components/runtime';
 import { EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
+import {
+  formatContinueReadingMeta,
+  hasSavedReadingState,
+  isBookFinished,
+  isSupportedBookReaderFormat,
+} from '../components/readers/book-reader';
 import { useAuthStore } from '../store/auth';
+
+interface ContinueReadingEntry {
+  book: Book;
+  progress: ReadingProgress;
+}
 
 export default function Dashboard() {
   const user = useAuthStore((state) => state.user);
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [continueReading, setContinueReading] = useState<ContinueReadingEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -21,13 +33,32 @@ export default function Dashboard() {
       setError('');
 
       try {
-        const librariesResponse = await api.getLibraries();
-        const jobsResponse = user?.role === 'admin' ? await api.getJobs() : [];
+        const [librariesResponse, jobsResponse, recentBooksResponse] = await Promise.all([
+          api.getLibraries(),
+          user?.role === 'admin' ? api.getJobs() : Promise.resolve([]),
+          api.getBooks({ limit: 12 }),
+        ]);
+        const recentBooks = recentBooksResponse.data;
+        const progressMap = recentBooks.length > 0 ? await api.getBatchProgress('book', recentBooks.map((book) => book.id)) : {};
+        const continueEntries = recentBooks
+          .map((book) => ({
+            book,
+            progress: progressMap[book.id],
+          }))
+          .filter(
+            (entry): entry is ContinueReadingEntry =>
+              isSupportedBookReaderFormat(entry.book.format) &&
+              !!entry.progress &&
+              hasSavedReadingState(entry.progress) &&
+              !isBookFinished(entry.progress),
+          )
+          .slice(0, 4);
         if (!active) {
           return;
         }
         setLibraries(librariesResponse);
         setJobs(jobsResponse.slice(0, 5));
+        setContinueReading(continueEntries);
       } catch (err) {
         if (!active) {
           return;
@@ -71,6 +102,40 @@ export default function Dashboard() {
 
       <div className="two-column-grid">
         <Panel
+          title="Continue reading"
+          subtitle="Resume EPUB, PDF, and TXT sessions from the dashboard while the shared reader route is still taking shape."
+        >
+          {loading ? (
+            <p className="muted-copy">Loading reading sessions…</p>
+          ) : continueReading.length === 0 ? (
+            <EmptyState
+              title="No active reading sessions"
+              description="Open an EPUB, PDF, or TXT book from its detail page to create the first resumable reading session."
+            />
+          ) : (
+            <div className="stack-list">
+              {continueReading.map((entry) => (
+                <Link
+                  key={entry.book.id}
+                  className="list-row interactive-row"
+                  to={bookReadPath(entry.book.id)}
+                  aria-label={`Continue ${entry.book.title}`}
+                >
+                  <div>
+                    <h3>{entry.book.title}</h3>
+                    <p>{entry.book.author || 'Unknown author'}</p>
+                  </div>
+                  <div className="row-meta">
+                    <StatusBadge tone="info">{formatContinueReadingMeta(entry.book, entry.progress)}</StatusBadge>
+                    <span>{entry.book.format.toUpperCase()}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
           title="Start points"
           subtitle="Keep the top-level product paths obvious while the richer detail and reader flows are rebuilt."
         >
@@ -91,7 +156,9 @@ export default function Dashboard() {
             ) : null}
           </div>
         </Panel>
+      </div>
 
+      <div className="two-column-grid">
         <Panel title="Recent libraries" subtitle="Current collection roots registered on this instance.">
           {loading ? (
             <p className="muted-copy">Loading libraries…</p>

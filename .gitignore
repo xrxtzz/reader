@@ -1,5 +1,5 @@
 # Go
-reader
+/reader
 *.exe
 
 # Frontend
@@ -21,8 +21,11 @@ Thumbs.db
 # Data
 *.db
 *.db-journal
+*.db-shm
 *.db-wal
 *.bleve/
+/.runtime/
+/data/
 
 # Config with secrets
 config.yaml

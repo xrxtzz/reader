@@ -1,0 +1,183 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/xrxtzz/reader/internal/auth"
+	"github.com/xrxtzz/reader/internal/config"
+	"github.com/xrxtzz/reader/internal/db"
+	"github.com/xrxtzz/reader/internal/metadata"
+	"github.com/xrxtzz/reader/internal/model"
+	"github.com/xrxtzz/reader/internal/scanner"
+	"github.com/xrxtzz/reader/internal/search"
+	"github.com/xrxtzz/reader/internal/server"
+	"github.com/xrxtzz/reader/web"
+)
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
+
+	// Load config
+	configPath := resolveConfigPath()
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		slog.Error("failed to load config", "error", err)
+		os.Exit(1)
+	}
+
+	// Ensure data directories exist
+	for _, dir := range []string{
+		cfg.Storage.RuntimeRoot,
+		filepath.Dir(cfg.Database.Path),
+		cfg.Thumbnails.Path,
+		filepath.Dir(cfg.Search.IndexPath),
+	} {
+		if dir != "" {
+			os.MkdirAll(dir, 0755)
+		}
+	}
+
+	// Open database
+	database, err := db.Open(cfg.Database.Path)
+	if err != nil {
+		slog.Error("failed to open database", "error", err)
+		os.Exit(1)
+	}
+	defer database.Close()
+
+	// Run migrations
+	if err := db.Migrate(database); err != nil {
+		slog.Error("failed to run migrations", "error", err)
+		os.Exit(1)
+	}
+
+	// Initialize auth service
+	jwtSecret := cfg.Auth.JWTSecret
+	if jwtSecret == "" {
+		jwtSecret = "change-me-in-production"
+		slog.Warn("using default JWT secret, set READER_JWT_SECRET in production")
+	}
+	authService := auth.NewService(database, jwtSecret, cfg.Auth.AccessTokenTTL, cfg.Auth.RefreshTokenTTL)
+
+	// Create initial admin user
+	if err := authService.EnsureAdmin(cfg.Auth.AdminUser, cfg.Auth.AdminPass); err != nil {
+		slog.Error("failed to ensure admin user", "error", err)
+		os.Exit(1)
+	}
+
+	// Initialize search index
+	searchIdx, err := search.Open(cfg.Search.IndexPath, logger)
+	if err != nil {
+		slog.Error("failed to open search index", "error", err)
+		os.Exit(1)
+	}
+	defer searchIdx.Close()
+
+	// Initialize metadata service
+	metaSvc := metadata.NewService(database, logger)
+	if err := registerConfiguredMetadataProviders(metaSvc, cfg.Metadata); err != nil {
+		slog.Error("failed to register metadata providers", "error", err)
+		os.Exit(1)
+	}
+
+	// Initialize scanner
+	sc := scanner.New(database, logger, searchIdx)
+	sc.SetMetadataService(metaSvc, cfg.Metadata.AutoFetch)
+	scanJobs := scanner.NewScanJobRunner(database, logger, sc.ScanLibrary)
+
+	// Initialize server
+	srv := server.New(database, authService, searchIdx, metaSvc)
+	srv.SetAllowedMediaRoots(cfg.Storage.MediaRoots)
+	srv.SetScanCallback(func(lib model.Library) error {
+		return sc.ScanLibrary(lib)
+	})
+
+	// Start periodic scanning if configured
+	if cfg.Scanning.Interval > 0 {
+		go runPeriodicScan(database, scanJobs, cfg.Scanning.Interval, logger)
+	}
+
+	// Start filesystem watcher if configured
+	if cfg.Scanning.Watch {
+		watcher, err := scanner.NewWatcher(database, sc, scanJobs, logger)
+		if err != nil {
+			slog.Warn("failed to create file watcher", "error", err)
+		} else {
+			defer watcher.Close()
+			watcher.Start()
+			watcher.WatchAllLibraries()
+		}
+	}
+
+	// Serve embedded frontend
+	webFS, err := fs.Sub(web.DistFS, "dist")
+	if err != nil {
+		slog.Error("failed to load embedded frontend", "error", err)
+		os.Exit(1)
+	}
+	srv.ServeSPA(webFS)
+
+	addr := fmt.Sprintf(":%d", cfg.Server.Port)
+	slog.Info("starting server", "addr", addr)
+	if err := http.ListenAndServe(addr, srv); err != nil {
+		slog.Error("server error", "error", err)
+		os.Exit(1)
+	}
+}
+
+func resolveConfigPath() string {
+	if explicit := os.Getenv("READER_CONFIG"); explicit != "" {
+		return explicit
+	}
+
+	runtimeRoot := os.Getenv("READER_RUNTIME_ROOT")
+	if runtimeRoot == "" {
+		runtimeRoot = config.Default().Storage.RuntimeRoot
+	}
+
+	return filepath.Join(filepath.Clean(runtimeRoot), "config", "config.yaml")
+}
+
+func runPeriodicScan(database *sql.DB, jobRunner *scanner.ScanJobRunner, interval time.Duration, logger *slog.Logger) {
+	logger.Info("periodic scan enabled", "interval", interval)
+	// Initial scan on startup after a short delay
+	time.Sleep(10 * time.Second)
+	scanAllLibraries(database, jobRunner, logger)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for range ticker.C {
+		scanAllLibraries(database, jobRunner, logger)
+	}
+}
+
+func scanAllLibraries(database *sql.DB, jobRunner *scanner.ScanJobRunner, logger *slog.Logger) {
+	rows, err := database.Query("SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries")
+	if err != nil {
+		logger.Error("periodic scan: failed to list libraries", "error", err)
+		return
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var lib model.Library
+		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
+			continue
+		}
+		logger.Info("periodic scan starting", "library", lib.Name)
+		jobID, err := jobRunner.QueueLibraryScan(lib)
+		if err != nil {
+			logger.Error("periodic scan failed to queue", "library", lib.Name, "error", err)
+			continue
+		}
+		logger.Info("periodic scan queued", "library", lib.Name, "job_id", jobID)
+	}
+}

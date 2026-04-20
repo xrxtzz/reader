@@ -50,6 +50,12 @@ describe('BookDetail metadata refresh', () => {
 
   it('shows metadata source and the latest metadata refresh job for admins', async () => {
     vi.spyOn(api, 'getBook').mockResolvedValue(baseBook);
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0,
+      is_finished: false,
+    });
     const getJobsSpy = vi.spyOn(api, 'getJobs').mockResolvedValue([
       {
         id: 'job-old',
@@ -87,6 +93,12 @@ describe('BookDetail metadata refresh', () => {
 
   it('queues a metadata refresh and surfaces the refresh ack on the detail page', async () => {
     vi.spyOn(api, 'getBook').mockResolvedValue(baseBook);
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0,
+      is_finished: false,
+    });
     vi.spyOn(api, 'getJobs').mockResolvedValue([]);
     const refreshSpy = vi.spyOn(api, 'refreshBookMetadata').mockResolvedValue({
       status: 'accepted',
@@ -119,6 +131,12 @@ describe('BookDetail metadata refresh', () => {
     });
 
     vi.spyOn(api, 'getBook').mockResolvedValue(baseBook);
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0,
+      is_finished: false,
+    });
     const getJobsSpy = vi.spyOn(api, 'getJobs').mockResolvedValue([]);
 
     renderBookDetail();
@@ -129,18 +147,89 @@ describe('BookDetail metadata refresh', () => {
     expect(getJobsSpy).not.toHaveBeenCalled();
   });
 
-  it('routes EPUB books into the dedicated online reader flow', async () => {
+  it.each([
+    ['epub', 'Read EPUB'],
+    ['pdf', 'Read PDF'],
+    ['txt', 'Read TXT'],
+  ] as const)('routes %s books into the shared reader flow', async (format, expectedLabel) => {
     vi.spyOn(api, 'getBook').mockResolvedValue({
       ...baseBook,
-      format: 'epub',
+      format,
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0,
+      is_finished: false,
     });
     vi.spyOn(api, 'getJobs').mockResolvedValue([]);
 
     renderBookDetail();
 
     expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
-    const readLinks = screen.getAllByRole('link', { name: 'Read EPUB' });
+    const readLinks = screen.getAllByRole('link', { name: expectedLabel });
     expect(readLinks.length).toBeGreaterThan(0);
     expect(readLinks[0]).toHaveAttribute('href', '/books/book-1/read');
+    if (format === 'epub') {
+      expect(screen.getByRole('heading', { name: 'Shared reader route' })).toBeInTheDocument();
+      expect(
+        screen.getByText('Open EPUB, PDF, or TXT in the dedicated reader route to continue reading and keep resume state aligned across formats.'),
+      ).toBeInTheDocument();
+    } else {
+      expect(
+        screen.getByText('Supported books open through the shared reader route, and PDF or TXT files can still be previewed inline.'),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it.each([
+    {
+      format: 'epub',
+      expectedProgress: '41% complete',
+      progress: {
+        content_type: 'book',
+        content_id: 'book-1',
+        progress: 0.41,
+        position: '{"kind":"epub_cfi","cfi":"epubcfi(/6/2[chapter]!/4/2/8)"}',
+        is_finished: false,
+      },
+    },
+    {
+      format: 'pdf',
+      expectedProgress: 'Page 3',
+      progress: {
+        content_type: 'book',
+        content_id: 'book-1',
+        progress: 0.15,
+        position: '{"kind":"pdf_page","page":3}',
+        is_finished: false,
+      },
+    },
+    {
+      format: 'txt',
+      expectedProgress: '66% complete',
+      progress: {
+        content_type: 'book',
+        content_id: 'book-1',
+        progress: 0,
+        position: '{"kind":"scroll_ratio","scroll_ratio":0.66}',
+        is_finished: false,
+      },
+    },
+  ] as const)('shows continue reading for %s books with saved state', async ({ format, expectedProgress, progress }) => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      ...baseBook,
+      format,
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue(progress);
+    vi.spyOn(api, 'getJobs').mockResolvedValue([]);
+
+    renderBookDetail();
+
+    expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
+    expect(await screen.findByText(expectedProgress)).toBeInTheDocument();
+    const continueLinks = screen.getAllByRole('link', { name: 'Continue reading' });
+    expect(continueLinks.length).toBeGreaterThan(0);
+    expect(continueLinks[0]).toHaveAttribute('href', '/books/book-1/read');
   });
 });

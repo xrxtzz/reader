@@ -29,22 +29,25 @@
 
 这是应用自己管理的工作区，建议在 Docker / 本地部署中固定为单独根目录，例如：
 
-- `/data/app`
+- `/data`
 
-这个目录下至少应拆出这些子目录：
+当前基线里，这个目录至少承载这些持久化内容：
 
-- `db/`
+- `reader.db`
   持久化数据库
-- `search/`
+- `search.bleve`
   搜索索引
+- `thumbnails/`
+  封面、缩略图等派生资源
+- `config/config.yaml`
+  可选配置文件；如果存在，会在默认启动路径中被读取
+
+后续扩展时，也建议继续把这些目录放在 `/data` 下：
+
 - `staging/uploads/`
   上传文件的暂存区
 - `work/jobs/`
   处理中间产物与任务工作区
-- `derived/covers/`
-  封面或封面缓存
-- `derived/thumbnails/`
-  缩略图、漫画页缩略图等派生资源
 - `derived/text/`
   提取后的全文、摘要缓存等派生文本
 - `quarantine/`
@@ -55,14 +58,15 @@
 - 应用可自由写入这里
 - 上传和处理中间态都应该先落这里
 - 派生资源应尽量放这里，而不是回写用户原始目录
+- 本地开发的 `./data` 与容器内的 `/data` 应尽量保持同一语义
 
 ### 2.2 User-Provided Library Roots
 
 这是用户提供给平台消费的内容目录，建议在容器内挂载到稳定前缀，例如：
 
-- `/libraries/books`
-- `/libraries/manga`
-- `/libraries/papers`
+- `/books`
+- `/manga`
+- `/papers`
 
 原则：
 
@@ -87,10 +91,12 @@ services:
   reader:
     image: xrxtzz/reader:latest
     volumes:
-      - ./data:/data/app
-      - ~/Reader/books:/libraries/books
-      - ~/Reader/manga:/libraries/manga
-      - ~/Reader/papers:/libraries/papers
+      - ./data:/data
+      - ~/Reader/books:/books
+      - ~/Reader/manga:/manga
+      - ~/Reader/papers:/papers
+    environment:
+      - READER_MEDIA_ROOTS=/books,/manga,/papers
 ```
 
 这个约定背后的产品意义是：
@@ -98,12 +104,27 @@ services:
 - 用户很容易理解“哪些目录是我的书，哪些目录是应用自己的数据”
 - 迁移实例时，只需要迁移 app data 和 library mounts
 - 后端不需要猜宿主机路径，只消费容器内稳定路径
+- 配置文件如果需要持久化，也和数据库、索引一起放在 `./data`
 
 明确规则：
 
-- `CreateLibraryRequest.path` 应填写容器内路径，例如 `/libraries/books`
+- `CreateLibraryRequest.path` 应填写容器内路径，例如 `/books`
 - 不要把宿主机路径直接写进平台文档或前端逻辑
 - Docker、原生运行、未来 systemd 部署都应遵守“server-visible path”语义
+
+### 3.1 Config Lookup
+
+默认配置查找顺序应明确为：
+
+1. 如果显式设置 `READER_CONFIG`，读取它
+2. 否则读取 `${runtime_root}/config/config.yaml`
+3. 如果该文件不存在，则继续使用默认值 + 环境变量
+
+这条规则的含义是：
+
+- `config.yaml` 是可选的静态配置输入，不是启动前提
+- 默认部署不需要额外挂载 `/config`
+- 本地开发与 Docker 都围绕同一个 `runtime_root` 工作
 
 ---
 

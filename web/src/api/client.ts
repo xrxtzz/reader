@@ -207,6 +207,8 @@ export interface ReadingProgress {
   updated_at?: string;
 }
 
+export type BatchReadingProgressMap = Record<string, ReadingProgress>;
+
 export interface PaginatedResponse<T> {
   data: T[];
   total: number;
@@ -330,6 +332,13 @@ export const api = {
 
   getProgress: (contentType: ReadingContentType, contentId: string) =>
     request<ReadingProgress>(`/progress/${contentType}/${contentId}`),
+  getBatchProgress: (contentType: ReadingContentType, ids: string[]) => {
+    const qs = new URLSearchParams();
+    if (ids.length > 0) {
+      qs.set('ids', ids.join(','));
+    }
+    return request<BatchReadingProgressMap>(`/progress/batch/${contentType}?${qs.toString()}`);
+  },
   updateProgress: (
     contentType: ReadingContentType,
     contentId: string,
@@ -397,4 +406,8 @@ export function authUrl(path: string): string {
   const token = accessToken();
   const separator = path.includes('?') ? '&' : '?';
   return token ? `${path}${separator}token=${token}` : path;
+}
+
+export function bookReadPath(bookId: string): string {
+  return `/books/${bookId}/read`;
 }
