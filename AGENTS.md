@@ -40,6 +40,8 @@
   平台目标 schema、payload 结构、envelope 设计
 - `docs/server-architecture.md`
   自托管服务端的 storage、mount、ingest、processing、Docker 约定
+- `docs/web-design.md`
+  Web reference client 的设计风格准则、交互模式、页面模板和设计参考筛选约定
 - `docs/checklist.md`
   当前项目唯一的整体功能 checklist，按端 / 模块维护状态和工作量
 - `docs/todo.md`
@@ -120,6 +122,7 @@
 - `progress`、`bookmark`、`content identity` 的语义要稳定，修改时要考虑未来客户端兼容性
 - OPDS 不只是兼容性边角料，它是未来阅读器平台的重要接口层
 - 自托管场景下的路径、挂载、导入、派生资源规则要与 `docs/server-architecture.md` 保持一致
+- Web 端视觉、导航、页面模板和设计参考筛选的判断要与 `docs/web-design.md` 保持一致
 
 ### 前端
 

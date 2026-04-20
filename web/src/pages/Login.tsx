@@ -1,56 +1,86 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '../store/auth';
 
 export default function Login() {
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const isReady = useAuthStore((state) => state.isReady);
+  const checkAuth = useAuthStore((state) => state.checkAuth);
+  const login = useAuthStore((state) => state.login);
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const login = useAuthStore((s) => s.login);
-  const navigate = useNavigate();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (!isReady) {
+      void checkAuth();
+    }
+  }, [checkAuth, isReady]);
+
+  if (isReady && isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true);
     setError('');
-    setLoading(true);
+
     try {
       await login(username, password);
-      navigate('/');
-    } catch {
-      setError('登录失败，请检查用户名和密码');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
-  };
+  }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-900">
-      <form onSubmit={handleSubmit} className="bg-gray-800 p-8 rounded-lg shadow-lg w-96">
-        <h1 className="text-2xl font-bold text-white mb-6 text-center">Reader</h1>
-        {error && <p className="text-red-400 text-sm mb-4">{error}</p>}
-        <input
-          type="text"
-          placeholder="用户名"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          className="w-full p-3 mb-4 bg-gray-700 text-white rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
-        />
-        <input
-          type="password"
-          placeholder="密码"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="w-full p-3 mb-6 bg-gray-700 text-white rounded border border-gray-600 focus:border-blue-500 focus:outline-none"
-        />
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full p-3 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 transition"
-        >
-          {loading ? '登录中...' : '登录'}
-        </button>
-      </form>
+    <div className="auth-page">
+      <div className="auth-panel">
+        <div className="auth-copy">
+          <p className="eyebrow">Self-hosted reading service</p>
+          <h1>Sign in to your reading workstation</h1>
+          <p>
+            This web client is intentionally reset to a cleaner baseline. It now focuses on shell,
+            collections, detail surfaces, search, and workbench flows.
+          </p>
+        </div>
+
+        <form className="auth-form" onSubmit={handleSubmit}>
+          <label className="field">
+            <span className="field-label">Username</span>
+            <input
+              className="text-input"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="username"
+              required
+            />
+          </label>
+
+          <label className="field">
+            <span className="field-label">Password</span>
+            <input
+              className="text-input"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+
+          {error ? <p className="form-error">{error}</p> : null}
+
+          <button type="submit" className="button button-primary button-block" disabled={submitting}>
+            {submitting ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

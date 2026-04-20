@@ -1,0 +1,134 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, authUrl } from '../api/client';
+import type { Book } from '../api/client';
+import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
+
+function fileSize(bytes: number) {
+  if (!bytes) return 'Unknown size';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+export default function BookDetail() {
+  const { bookId } = useParams<{ bookId: string }>();
+  const [book, setBook] = useState<Book | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+
+    async function load() {
+      if (!bookId) {
+        return;
+      }
+
+      setLoading(true);
+      setError('');
+      try {
+        const response = await api.getBook(bookId);
+        if (active) {
+          setBook(response);
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Failed to load book');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [bookId]);
+
+  if (loading) {
+    return <div className="page-stack"><p className="muted-copy">Loading book…</p></div>;
+  }
+
+  if (!book || !bookId) {
+    return (
+      <div className="page-stack">
+        <EmptyState title="Book not found" description="The requested item may have been removed or the library may need a new scan." />
+        {error ? <p className="form-error">{error}</p> : null}
+      </div>
+    );
+  }
+
+  const streamUrl = authUrl(`/api/v1/books/${bookId}/stream`);
+  const fileUrl = authUrl(`/api/v1/books/${bookId}/file`);
+  const canEmbed = book.format === 'pdf' || book.format === 'txt';
+
+  return (
+    <div className="page-stack">
+      <PageHeader
+        title={book.title}
+        description={book.author || 'Unknown author'}
+        actions={
+          <div className="inline-actions">
+            <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
+              Open stream
+            </a>
+            <a className="button button-secondary" href={fileUrl}>
+              Download file
+            </a>
+          </div>
+        }
+      />
+
+      <div className="detail-grid">
+        <Panel title="Summary" subtitle="A lightweight detail surface replaces the previous route-specific reader stack.">
+          <div className="detail-hero">
+            <div className="detail-cover">
+              {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
+            </div>
+            <div className="detail-copy">
+              <div className="context-pill-row">
+                <StatusBadge tone="neutral">{book.format.toUpperCase()}</StatusBadge>
+                {book.publisher ? <StatusBadge tone="neutral">{book.publisher}</StatusBadge> : null}
+                {book.metadata_source ? <StatusBadge tone="info">{book.metadata_source}</StatusBadge> : null}
+              </div>
+              <p className="detail-text">{book.description || 'No description captured yet for this title.'}</p>
+              <dl className="detail-list">
+                <div><dt>Size</dt><dd>{fileSize(book.file_size)}</dd></div>
+                <div><dt>Pages</dt><dd>{book.page_count || 'Unknown'}</dd></div>
+                <div><dt>ISBN</dt><dd>{book.isbn || 'Not set'}</dd></div>
+                <div><dt>Library</dt><dd><Link to={`/libraries/${book.library_id}`}>Open library</Link></dd></div>
+              </dl>
+            </div>
+          </div>
+        </Panel>
+
+        <Panel title="Preview" subtitle={canEmbed ? 'Inline preview is available for PDF and TXT books.' : 'EPUB rendering was intentionally removed with the old frontend and will be redesigned later.'}>
+          {canEmbed ? (
+            <iframe className="document-frame" src={streamUrl} title={book.title} />
+          ) : (
+            <EmptyState
+              title="Dedicated reader reset"
+              description="The old EPUB-specific web reader was removed during cleanup. For now, open the stream in a new tab or download the source file."
+              action={
+                <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
+                  Open stream
+                </a>
+              }
+            />
+          )}
+        </Panel>
+      </div>
+
+      {error ? <p className="form-error">{error}</p> : null}
+    </div>
+  );
+}

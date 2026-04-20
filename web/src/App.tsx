@@ -1,24 +1,43 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { useAuthStore } from './store/auth';
-import Layout from './components/common/Layout';
+import { useEffect } from 'react';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import AppShell from './components/AppShell';
+import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
-import Home from './pages/Home';
-import BookLibrary from './pages/BookLibrary';
-import MangaLibrary from './pages/MangaLibrary';
+import Collections from './pages/Collections';
+import LibraryView from './pages/LibraryView';
+import BookDetail from './pages/BookDetail';
+import PaperDetail from './pages/PaperDetail';
 import MangaDetail from './pages/MangaDetail';
-import PaperLibrary from './pages/PaperLibrary';
-import BookReader from './pages/BookReader';
-import PaperReader from './pages/PaperReader';
-import MangaReaderPage from './pages/MangaReaderPage';
 import Search from './pages/Search';
-import Admin from './pages/Admin';
-import Shelves from './pages/Shelves';
-import ShelfDetail from './pages/ShelfDetail';
+import Workbench from './pages/Workbench';
+import { useAuthStore } from './store/auth';
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  if (!isAuthenticated) return <Navigate to="/login" replace />;
-  return <>{children}</>;
+function RequireAuth() {
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const isReady = useAuthStore((state) => state.isReady);
+  const checkAuth = useAuthStore((state) => state.checkAuth);
+
+  useEffect(() => {
+    void checkAuth();
+  }, [checkAuth]);
+
+  if (!isReady) {
+    return (
+      <div className="app-loading-screen">
+        <div className="loading-card">
+          <p className="eyebrow">xrxtzz_reader</p>
+          <h1>Checking session</h1>
+          <p>Preparing your self-hosted reading workstation.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
+  }
+
+  return <Outlet />;
 }
 
 export default function App() {
@@ -26,33 +45,19 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<Login />} />
-
-        {/* Full-screen readers (no Layout) */}
-        <Route path="/book/:bookId/read" element={<ProtectedRoute><BookReader /></ProtectedRoute>} />
-        <Route path="/paper/:paperId/read" element={<ProtectedRoute><PaperReader /></ProtectedRoute>} />
-        <Route path="/manga/:seriesId/read/:chapterId" element={<ProtectedRoute><MangaReaderPage /></ProtectedRoute>} />
-
-        {/* Pages with Layout */}
-        <Route
-          path="/*"
-          element={
-            <ProtectedRoute>
-              <Layout>
-                <Routes>
-                  <Route path="/" element={<Home />} />
-                  <Route path="/library/book/:libraryId" element={<BookLibrary />} />
-                  <Route path="/library/manga/:libraryId" element={<MangaLibrary />} />
-                  <Route path="/library/paper/:libraryId" element={<PaperLibrary />} />
-                  <Route path="/manga/:seriesId" element={<MangaDetail />} />
-                  <Route path="/shelves" element={<Shelves />} />
-                  <Route path="/shelf/:shelfId" element={<ShelfDetail />} />
-                  <Route path="/search" element={<Search />} />
-                  <Route path="/admin" element={<Admin />} />
-                </Routes>
-              </Layout>
-            </ProtectedRoute>
-          }
-        />
+        <Route element={<RequireAuth />}>
+          <Route element={<AppShell />}>
+            <Route index element={<Dashboard />} />
+            <Route path="/collections" element={<Collections />} />
+            <Route path="/libraries/:libraryId" element={<LibraryView />} />
+            <Route path="/books/:bookId" element={<BookDetail />} />
+            <Route path="/papers/:paperId" element={<PaperDetail />} />
+            <Route path="/manga/:seriesId" element={<MangaDetail />} />
+            <Route path="/search" element={<Search />} />
+            <Route path="/workbench" element={<Workbench />} />
+          </Route>
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   );

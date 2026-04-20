@@ -120,22 +120,22 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 当前项目已经具备以下基础：
 
 - Go 后端，涵盖 auth、扫描、metadata、search、progress、tags、shelves、OPDS baseline
-- React Web 前端，涵盖登录、书库、阅读器、搜索、书架、管理页
-- 四套阅读器实现：EPUB、PDF、TXT、漫画
-- 三类内容的差异化浏览页
+- React Web reference client 已重置为更干净的基线，当前覆盖登录、dashboard、collections、detail、search、workbench
+- 自托管 runtime 语义已落到代码，包括 runtime root、media roots、目录选择和 scan jobs
+- 书籍、漫画、论文已经有统一方向上的 browse / detail 基线，但距离完整阅读体验还很远
 
 当前最主要的问题不是“功能还没做”，而是“产品形态还没稳定”：
 
-- 页面结构不统一，重复实现很多
-- 样式几乎全靠 route 内部的 utility class 直接堆
-- 书籍和论文从列表直接跳阅读器，缺少详情层
-- 标签、书架、书签、元数据能力存在，但没有形成统一动作系统
-- 搜索页和书架页通过大量额外请求补标题，数据建模不合理
-- 管理页与扫描链路是可用的，但还不是成熟的运维工作台
+- Web 端虽然已经从旧页面堆叠状态中收口出来，但仍然只是“新壳 + 最小主路径”，不是完整产品
+- 书籍与论文 detail 已补上，但 browse -> detail -> read 还没有彻底闭环
+- 阅读 continuity、organization、metadata editing、library permissions 等能力仍未重新嵌回新壳
+- search 仍然受限于当前后端 summary schema 过薄的问题
+- workbench 已能表达 mounted roots、libraries 和 jobs，但离成熟运维工作台还有距离
+- 当前仓库里大量旧前端实现已经被移除，这是一种刻意的收敛，而不是功能完成
 
 结论很明确：
 
-下一步最重要的不是继续铺功能，而是先把产品模型稳定下来。
+下一步最重要的不是把旧页面逐个补回来，而是继续沿着稳定模板和平台模型，把缺失能力重新接回这套新骨架。
 
 同时要强调：
 
@@ -382,6 +382,8 @@ Admin 应该是运维工作台，负责：
 - 在需要时高信息密度
 - 更接近编辑台，而不是通用后台
 - 能支撑长时间阅读
+
+更具体的 Web 视觉语言、版式、导航和页面模式，见 `docs/web-design.md`。
 
 ### 基本规则
 

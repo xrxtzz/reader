@@ -19,6 +19,8 @@
   说明平台接口的目标 payload schema 草稿，用于约束 backend、web 和未来客户端的结构设计。
 - [server-architecture.md](server-architecture.md)
   说明自托管服务端的部署模型、内容来源、存储布局、Docker 挂载约定与导入处理链路。
+- [web-design.md](web-design.md)
+  说明 Web reference client 的设计风格准则、页面模板、阅读体验与设计参考筛选规则。
 - [checklist.md](checklist.md)
   作为主 checklist，按端 / 模块维护功能覆盖、状态和工作量估算。
 - [todo.md](todo.md)
@@ -31,6 +33,7 @@
 - 客户端资源模型、领域对象和平台能力判断以 `platform-contract.md` 为准。
 - 具体 payload / envelope / interface 设计以 `interface-schema.md` 为准。
 - 服务端运行时、存储、挂载、导入处理约定以 `server-architecture.md` 为准。
+- Web 视觉语言、页面模式、交互风格和设计参考筛选以 `web-design.md` 为准。
 - 功能覆盖、状态和工作量跟踪以 `checklist.md` 为准。
 - `todo.md` 仅保留为退役说明，不继续维护实际任务。
 - 如果某项工作属于未来独立仓库中的 iOS / Android / 阅读器客户端实现，不应直接混入当前仓库 backlog。
