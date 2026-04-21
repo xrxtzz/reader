@@ -1,8 +1,10 @@
 package server
 
 import (
+	"database/sql"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/xrxtzz/reader/internal/auth"
 	"github.com/xrxtzz/reader/internal/db"
@@ -22,7 +24,26 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := "SELECT id, type, status, COALESCE(resource_id, ''), COALESCE(library_id, ''), COALESCE(message, ''), created_at, updated_at FROM jobs"
+	query := `SELECT
+			id,
+			type,
+			status,
+			COALESCE(stage, ''),
+			COALESCE(progress, 0),
+			COALESCE(resource_id, ''),
+			COALESCE(library_id, ''),
+			COALESCE(source_type, ''),
+			COALESCE(source_path, ''),
+			COALESCE(target_path, ''),
+			COALESCE(quarantine_path, ''),
+			COALESCE(message, ''),
+			COALESCE(error_code, ''),
+			COALESCE(retryable, 0),
+			COALESCE(attempt, 1),
+			COALESCE(retry_of_job_id, ''),
+			created_at,
+			updated_at
+		FROM jobs`
 	args := make([]any, 0, 4)
 	clauses := make([]string, 0, 4)
 
@@ -57,7 +78,26 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	jobs := make([]model.Job, 0)
 	for rows.Next() {
 		var job model.Job
-		if err := rows.Scan(&job.ID, &job.Type, &job.Status, &job.ResourceID, &job.LibraryID, &job.Message, &job.CreatedAt, &job.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&job.ID,
+			&job.Type,
+			&job.Status,
+			&job.Stage,
+			&job.Progress,
+			&job.ResourceID,
+			&job.LibraryID,
+			&job.SourceType,
+			&job.SourcePath,
+			&job.TargetPath,
+			&job.QuarantinePath,
+			&job.Message,
+			&job.ErrorCode,
+			&job.Retryable,
+			&job.Attempt,
+			&job.RetryOfJobID,
+			&job.CreatedAt,
+			&job.UpdatedAt,
+		); err != nil {
 			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to scan jobs"})
 			return
 		}
@@ -69,6 +109,44 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, jobs)
+}
+
+func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
+	job, err := s.getJobByID(chi.URLParam(r, "id"))
+	if err == sql.ErrNoRows {
+		writeJSON(w, http.StatusNotFound, errorResponse{"job not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to load job"})
+		return
+	}
+	if job.Status != model.JobStatusFailed {
+		writeJSON(w, http.StatusConflict, errorResponse{"only failed jobs can be retried"})
+		return
+	}
+	if !job.Retryable {
+		writeJSON(w, http.StatusConflict, errorResponse{"job is not retryable"})
+		return
+	}
+
+	jobID, resourceID, err := s.retryJob(job)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, jobAcceptedResponse{
+		Status:     string(model.JobStatusQueued),
+		JobID:      jobID,
+		ResourceID: resourceID,
+	})
 }
 
 func joinClauses(clauses []string) string {
@@ -86,12 +164,36 @@ func joinClauses(clauses []string) string {
 	return out
 }
 
-func (s *Server) queueJob(jobType model.JobType, resourceID, libraryID string, runner func(string)) (string, error) {
+func (s *Server) queueJob(jobType model.JobType, resourceID, libraryID string, runtime model.JobRuntimeDetails, options model.JobQueueOptions, runner func(string)) (string, error) {
 	jobID := uuid.New().String()
 	now := db.Now()
+	runtime.Progress = model.NormalizeJobProgress(runtime.Progress)
+	attempt := options.Attempt
+	if attempt <= 0 {
+		attempt = 1
+	}
 	_, err := s.db.Exec(
-		"INSERT INTO jobs (id, type, status, resource_id, library_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		jobID, jobType, model.JobStatusQueued, resourceID, libraryID, now, now,
+		`INSERT INTO jobs (
+			id, type, status, stage, progress, resource_id, library_id, source_type, source_path, target_path, quarantine_path, message, error_code, retryable, attempt, retry_of_job_id, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		jobID,
+		jobType,
+		model.JobStatusQueued,
+		runtime.Stage,
+		runtime.Progress,
+		resourceID,
+		libraryID,
+		runtime.SourceType,
+		runtime.SourcePath,
+		runtime.TargetPath,
+		runtime.QuarantinePath,
+		runtime.Message,
+		runtime.ErrorCode,
+		options.Retryable,
+		attempt,
+		options.RetryOfJobID,
+		now,
+		now,
 	)
 	if err != nil {
 		return "", err
@@ -101,13 +203,17 @@ func (s *Server) queueJob(jobType model.JobType, resourceID, libraryID string, r
 	return jobID, nil
 }
 
-func (s *Server) runJob(jobID string, work func() error) {
-	if err := s.setJobState(jobID, model.JobStatusRunning, ""); err != nil && s.log != nil {
+func (s *Server) runJob(jobID string, running model.JobRuntimeDetails, success model.JobRuntimeDetails, failureCode string, work func() error) {
+	if err := s.setJobState(jobID, model.JobStatusRunning, running); err != nil && s.log != nil {
 		s.log.Error("failed to update job status", "job_id", jobID, "status", model.JobStatusRunning, "error", err)
 	}
 
 	if err := work(); err != nil {
-		if updateErr := s.setJobState(jobID, model.JobStatusFailed, err.Error()); updateErr != nil && s.log != nil {
+		failed := running
+		failed.Stage = model.JobStageFailed
+		failed.Message = err.Error()
+		failed.ErrorCode = failureCode
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, failed); updateErr != nil && s.log != nil {
 			s.log.Error("failed to persist failed job state", "job_id", jobID, "error", updateErr)
 		}
 		if s.log != nil {
@@ -116,15 +222,64 @@ func (s *Server) runJob(jobID string, work func() error) {
 		return
 	}
 
-	if err := s.setJobState(jobID, model.JobStatusSucceeded, ""); err != nil && s.log != nil {
+	if err := s.setJobState(jobID, model.JobStatusSucceeded, success); err != nil && s.log != nil {
 		s.log.Error("failed to persist successful job state", "job_id", jobID, "error", err)
 	}
 }
 
-func (s *Server) setJobState(jobID string, status model.JobStatus, message string) error {
+func (s *Server) setJobState(jobID string, status model.JobStatus, runtime model.JobRuntimeDetails) error {
+	runtime.Progress = model.NormalizeJobProgress(runtime.Progress)
 	_, err := s.db.Exec(
-		"UPDATE jobs SET status = ?, message = ?, updated_at = ? WHERE id = ?",
-		status, message, db.Now(), jobID,
+		"UPDATE jobs SET status = ?, stage = ?, progress = ?, quarantine_path = CASE WHEN ? != '' THEN ? ELSE quarantine_path END, message = ?, error_code = ?, updated_at = ? WHERE id = ?",
+		status, runtime.Stage, runtime.Progress, runtime.QuarantinePath, runtime.QuarantinePath, runtime.Message, runtime.ErrorCode, db.Now(), jobID,
 	)
 	return err
+}
+
+func (s *Server) getJobByID(id string) (model.Job, error) {
+	var job model.Job
+	err := s.db.QueryRow(
+		`SELECT
+			id,
+			type,
+			status,
+			COALESCE(stage, ''),
+			COALESCE(progress, 0),
+			COALESCE(resource_id, ''),
+			COALESCE(library_id, ''),
+			COALESCE(source_type, ''),
+			COALESCE(source_path, ''),
+			COALESCE(target_path, ''),
+			COALESCE(quarantine_path, ''),
+			COALESCE(message, ''),
+			COALESCE(error_code, ''),
+			COALESCE(retryable, 0),
+			COALESCE(attempt, 1),
+			COALESCE(retry_of_job_id, ''),
+			created_at,
+			updated_at
+		FROM jobs
+		WHERE id = ?`,
+		id,
+	).Scan(
+		&job.ID,
+		&job.Type,
+		&job.Status,
+		&job.Stage,
+		&job.Progress,
+		&job.ResourceID,
+		&job.LibraryID,
+		&job.SourceType,
+		&job.SourcePath,
+		&job.TargetPath,
+		&job.QuarantinePath,
+		&job.Message,
+		&job.ErrorCode,
+		&job.Retryable,
+		&job.Attempt,
+		&job.RetryOfJobID,
+		&job.CreatedAt,
+		&job.UpdatedAt,
+	)
+	return job, err
 }

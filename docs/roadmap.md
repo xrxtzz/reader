@@ -140,7 +140,10 @@
 - runtime root、media roots、library path 校验已落地
 - server-side manual import 已有第一版闭环
 - `scan_mode=auto/manual` 和 recursive watcher 已落地为 ingest 基线的一部分
-- 但 upload、staging、quarantine、fingerprint conflict 和更细粒度的 processing 仍未完成
+- Workbench single-file upload + `staging/uploads` 已补第一版闭环
+- upload quarantine / retryability 与 file-based fingerprint conflict 已补第一版闭环
+- manual import retry、manga series directory fingerprint 和 dedicated quarantine browser 已补进来
+- 但更细粒度的 processing、cancel 和更完整批量 ingest 仍未完成
 
 #### 退出条件
 
@@ -260,8 +263,9 @@
 
 #### 当前进度
 
-- workbench 已能表达 mounted roots、library config、manual import 和 jobs
-- 但它还不是完整运维工作台：scan state 细节、失败文件、retry/cancel、upload/processing 仍未接入
+- workbench 已能表达 mounted roots、library config、manual import、single-file upload 和 jobs，并开始显示 job stage / progress / source / target 运行态
+- 它现在也能显示 quarantine path、dedicated quarantine browser，并对 retryable failed jobs 提供 retry
+- 但它还不是完整运维工作台：cancel、processing 和更细粒度的 ingest 观测仍未接入
 
 #### 退出条件
 

@@ -104,17 +104,17 @@
 | [x] | 系统可以扫描已挂载目录中的 PDF 论文文件 | E2 | 已实现 |
 | [x] | 扫描会为新内容写入基础 catalog 记录 | E2 | 三类内容都已落库 |
 | [x] | 扫描会为新内容写入基础搜索索引 | E2 | books / manga / papers 已接索引 |
-| [x] | 扫描会按已存 `file_path` 跳过重复插入 | E1 | 当前主要是 exact path 级去重 |
+| [x] | 扫描会按已存 `file_path` 跳过重复插入 | E1 | 已实现；books / papers 还会在同 library 内按 `file_hash + file_size` 复用既有记录，避免 rename/move 后重复建条目 |
 | [x] | 用户可以手动触发扫描 | E1 | 已实现 |
 | [x] | 手动扫描会生成 job 记录 | E1 | 已实现 |
 | [x] | 系统可以定期自动扫描 | E2 | 已实现 |
-| [-] | 系统可以监听文件变更并重扫 | E2 | 现已支持递归 watcher，并会对 `create/write/remove/rename` 触发 `auto` library 重扫，删除内容也会从 catalog 中清理；但仍依赖底层文件系统事件能力，upload/staging 和更细粒度的局部刷新仍未实现 |
+| [-] | 系统可以监听文件变更并重扫 | E2 | 现已支持递归 watcher，并会对 `create/write/remove/rename` 触发 `auto` library 重扫，删除内容也会从 catalog 中清理；但仍依赖底层文件系统事件能力，更细粒度的局部刷新仍未实现 |
 | [x] | 自动扫描和 watcher 重扫也会留下 job 记录 | E2 | 周期性自动扫描和 watcher 触发的重扫都已统一进入 scan jobs |
-| [ ] | 用户可以直接上传文件进入系统 | E5 | 未实现 |
-| [-] | 用户可以在服务端侧执行手动导入 | E5 | Workbench 已支持把 mounted source 下的文件或漫画目录导入到目标 library，并按 library import policy 生成 `manual_import` job；upload/staging/quarantine 和更完整的 intake UX 仍未实现 |
+| [-] | 用户可以直接上传文件进入系统 | E5 | Workbench 已支持书籍 / 论文单文件与漫画 `zip/cbz` 单文件上传；文件会先进入 `staging/uploads`，重复内容会按 fingerprint 冲突失败并进入 quarantine，失败 job 也可 retry，但仍缺 resumable upload、多文件/目录上传和更完整的 quarantine UX |
+| [-] | 用户可以在服务端侧执行手动导入 | E5 | Workbench 已支持把 mounted source 下的文件或漫画 series 目录导入到目标 library，并按 library import policy 生成 `manual_import` job；manual import 失败时已会保留 quarantine 语义并支持 retry，但仍缺更严格的 source 预检和更完整的批量导入 UX |
 | [ ] | 扫描、上传、导入会收敛成统一 intake pipeline | E8 | 未实现 |
-| [ ] | 系统能按内容 fingerprint 处理重复内容与冲突 | E3 | 未实现 |
-| [ ] | 系统能正确处理文件重命名、移动和删除后的重扫结果 | E3 | 未实现 |
+| [-] | 系统能按内容 fingerprint 处理重复内容与冲突 | E3 | upload / manual import 已能按 fingerprint 拦截 books / papers / manga series directory 的重复内容；books / papers 扫描也能在 rename/move 后复用既有记录，zip-vs-directory manga 和更完整 fingerprint 模型仍未完成 |
+| [-] | 系统能正确处理文件重命名、移动和删除后的重扫结果 | E3 | books / papers 现在能借助 fingerprint 在 rename/move 后复用既有记录，manga series 目录 rename 也会复用既有 series；chapter 级和更复杂 reconcile 仍未完成 |
 
 ### 3.5 Metadata Providers & Enrichment
 
@@ -156,11 +156,11 @@
 | [x] | 管理侧可以按 type / status / library 过滤任务列表 | E1 | jobs API 已支持过滤参数 |
 | [x] | 自动扫描任务会留下 job 记录 | E2 | 已实现 |
 | [x] | watcher 触发的重扫会留下 job 记录 | E2 | 已实现 |
-| [x] | 元数据刷新会留下 job 记录 | E3 | 书籍 / 漫画 / 论文的手动 metadata refresh 已统一进入 jobs |
-| [-] | 上传 / 导入会留下 job 记录 | E3 | `manual_import` 已接入 jobs；upload 仍未实现 |
+| [x] | 元数据刷新会留下 job 记录 | E3 | 书籍 / 漫画 / 论文的手动 metadata refresh 已统一进入 jobs，并补了 stage / progress / provider-application message |
+| [x] | 上传 / 导入会留下 job 记录 | E3 | `upload` 与 `manual_import` 都已统一进入 jobs，并补了 source / target path、stage / progress 和失败 code |
 | [ ] | 全文提取和缩略图生成会留下 job 记录 | E3 | 未实现 |
-| [ ] | 任务可以表达更细的 stage / progress 信息 | E3 | 未实现 |
-| [ ] | 用户可以重试、取消或查看失败原因 | E3 | 未实现 |
+| [-] | 任务可以表达更细的 stage / progress 信息 | E3 | scan / `upload` / `manual_import` / `metadata_refresh` 已补 coarse-grained stage / progress、source / target、quarantine path 和 error code，但 processing / derivative 仍未接入 |
+| [-] | 用户可以重试、取消或查看失败原因 | E3 | `upload` / `manual_import` / `scan` / `metadata_refresh` 失败 job 都已可 retry，并会暴露 quarantine path / error code；cancel 仍未实现 |
 
 ### 3.7 Browse & Discovery
 
@@ -225,8 +225,8 @@
 |---|---|---:|---|
 | [x] | 管理员可以看到扫描状态 | E2 | Workbench 已直接展示 jobs |
 | [x] | 管理员可以看到挂载目录健康状态 | E2 | Workbench 已展示 available / missing / invalid / inaccessible 和错误详情 |
-| [ ] | 管理员可以看到失败文件和隔离区状态 | E3 | 未实现 |
-| [-] | 管理员可以看到上传 / 导入 / processing 状态 | E3 | Workbench 已能看到 `manual_import` jobs；upload 和 processing 仍未接入 |
+| [x] | 管理员可以看到失败文件和隔离区状态 | E3 | Workbench 已新增 dedicated quarantine browser，并展示存在状态、文件数 / 大小、source / target / quarantine path 与 retry |
+| [-] | 管理员可以看到上传 / 导入 / processing 状态 | E3 | Workbench 已能看到 `upload` / `manual_import` jobs 的 source / target、quarantine path、stage / progress、失败 code，并支持 retry；processing 仍未接入 |
 
 ### 3.13 External Client Access
 

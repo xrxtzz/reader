@@ -28,6 +28,10 @@ func (s *Server) SetAllowedMediaRoots(roots []string) {
 	s.mediaRoots = storage.NormalizeRoots(roots)
 }
 
+func (s *Server) SetRuntimeRoot(root string) {
+	s.runtimeRoot = storage.RuntimeRoot(root)
+}
+
 func (s *Server) SetLogger(logger *slog.Logger) {
 	if logger != nil {
 		s.log = logger

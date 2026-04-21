@@ -38,10 +38,29 @@ func (s *Server) handleRefreshBookMetadata(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, func(jobID string) {
-		s.runJob(jobID, func() error {
-			return s.refreshBookMetadata(id)
-		})
+	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, model.JobRuntimeDetails{
+		Stage:      model.JobStageAccepted,
+		Progress:   0,
+		SourceType: model.JobSourceMetadataRefreshRequest,
+		Message:    "Queued metadata refresh",
+	}, model.JobQueueOptions{Retryable: true}, func(jobID string) {
+		s.runJob(
+			jobID,
+			model.JobRuntimeDetails{
+				Stage:    model.JobStageRefreshingMetadata,
+				Progress: 0.35,
+				Message:  "Fetching metadata from providers",
+			},
+			model.JobRuntimeDetails{
+				Stage:    model.JobStagePublished,
+				Progress: 1,
+				Message:  "Metadata refresh completed",
+			},
+			"metadata_refresh_failed",
+			func() error {
+				return s.refreshBookMetadata(jobID, id)
+			},
+		)
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue metadata refresh"})
@@ -79,10 +98,29 @@ func (s *Server) handleRefreshMangaMetadata(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, func(jobID string) {
-		s.runJob(jobID, func() error {
-			return s.refreshMangaMetadata(id)
-		})
+	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, model.JobRuntimeDetails{
+		Stage:      model.JobStageAccepted,
+		Progress:   0,
+		SourceType: model.JobSourceMetadataRefreshRequest,
+		Message:    "Queued metadata refresh",
+	}, model.JobQueueOptions{Retryable: true}, func(jobID string) {
+		s.runJob(
+			jobID,
+			model.JobRuntimeDetails{
+				Stage:    model.JobStageRefreshingMetadata,
+				Progress: 0.35,
+				Message:  "Fetching metadata from providers",
+			},
+			model.JobRuntimeDetails{
+				Stage:    model.JobStagePublished,
+				Progress: 1,
+				Message:  "Metadata refresh completed",
+			},
+			"metadata_refresh_failed",
+			func() error {
+				return s.refreshMangaMetadata(jobID, id)
+			},
+		)
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue metadata refresh"})
@@ -119,10 +157,29 @@ func (s *Server) handleRefreshPaperMetadata(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, func(jobID string) {
-		s.runJob(jobID, func() error {
-			return s.refreshPaperMetadata(id)
-		})
+	jobID, err := s.queueJob(model.JobTypeMetadataRefresh, id, libraryID, model.JobRuntimeDetails{
+		Stage:      model.JobStageAccepted,
+		Progress:   0,
+		SourceType: model.JobSourceMetadataRefreshRequest,
+		Message:    "Queued metadata refresh",
+	}, model.JobQueueOptions{Retryable: true}, func(jobID string) {
+		s.runJob(
+			jobID,
+			model.JobRuntimeDetails{
+				Stage:    model.JobStageRefreshingMetadata,
+				Progress: 0.35,
+				Message:  "Fetching metadata from providers",
+			},
+			model.JobRuntimeDetails{
+				Stage:    model.JobStagePublished,
+				Progress: 1,
+				Message:  "Metadata refresh completed",
+			},
+			"metadata_refresh_failed",
+			func() error {
+				return s.refreshPaperMetadata(jobID, id)
+			},
+		)
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue metadata refresh"})
@@ -136,7 +193,7 @@ func (s *Server) handleRefreshPaperMetadata(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func (s *Server) refreshBookMetadata(id string) error {
+func (s *Server) refreshBookMetadata(jobID string, id string) error {
 	var title string
 	var isbn sql.NullString
 	var locked int
@@ -160,6 +217,13 @@ func (s *Server) refreshBookMetadata(id string) error {
 	}
 	if meta == nil {
 		return fmt.Errorf("no metadata found")
+	}
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:    model.JobStageApplyingMetadata,
+		Progress: 0.8,
+		Message:  fmt.Sprintf("Applying metadata from %s", meta.Source),
+	}); err != nil && s.log != nil {
+		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
 
 	_, err = s.db.Exec(`UPDATE books SET
@@ -189,7 +253,7 @@ func (s *Server) refreshBookMetadata(id string) error {
 	return nil
 }
 
-func (s *Server) refreshMangaMetadata(id string) error {
+func (s *Server) refreshMangaMetadata(jobID string, id string) error {
 	var title, bangumiID, mangadexID sql.NullString
 	var locked int
 	err := s.db.QueryRow("SELECT title, bangumi_id, mangadex_id, metadata_locked FROM manga_series WHERE id = ?", id).
@@ -213,6 +277,13 @@ func (s *Server) refreshMangaMetadata(id string) error {
 	}
 	if meta == nil {
 		return fmt.Errorf("no metadata found")
+	}
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:    model.JobStageApplyingMetadata,
+		Progress: 0.8,
+		Message:  fmt.Sprintf("Applying metadata from %s", meta.Source),
+	}); err != nil && s.log != nil {
+		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
 
 	_, err = s.db.Exec(`UPDATE manga_series SET
@@ -240,7 +311,7 @@ func (s *Server) refreshMangaMetadata(id string) error {
 	return nil
 }
 
-func (s *Server) refreshPaperMetadata(id string) error {
+func (s *Server) refreshPaperMetadata(jobID string, id string) error {
 	var title string
 	var doi sql.NullString
 	var locked int
@@ -264,6 +335,13 @@ func (s *Server) refreshPaperMetadata(id string) error {
 	}
 	if meta == nil {
 		return fmt.Errorf("no metadata found")
+	}
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:    model.JobStageApplyingMetadata,
+		Progress: 0.8,
+		Message:  fmt.Sprintf("Applying metadata from %s", meta.Source),
+	}); err != nil && s.log != nil {
+		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
 
 	tx, err := s.db.Begin()

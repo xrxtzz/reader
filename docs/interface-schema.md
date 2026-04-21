@@ -41,17 +41,17 @@ type StreamMode = 'inline' | 'page_list' | 'download_only'
 type TransportProtocol = 'rest' | 'opds'
 type SourceMode = 'watch_folder' | 'upload' | 'manual_import'
 type ImportPolicy = 'reference' | 'copy' | 'move' | 'hardlink'
-type JobType = 'scan' | 'upload' | 'import' | 'metadata_refresh' | 'thumbnail' | 'text_extract'
+type JobType = 'scan' | 'upload' | 'manual_import' | 'metadata_refresh' | 'thumbnail' | 'text_extract'
 type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'partial'
-type ProcessingStage =
+type JobStage =
   | 'accepted'
   | 'staged'
-  | 'identified'
-  | 'normalized'
-  | 'metadata_extracted'
-  | 'derivatives_ready'
-  | 'indexed'
+  | 'importing'
+  | 'scanning'
+  | 'refreshing_metadata'
+  | 'applying_metadata'
   | 'published'
+  | 'failed'
 type ContentOriginKind = 'user_supplied'
 ```
 
@@ -393,6 +393,8 @@ interface UploadSessionAck extends JobAck {
 }
 ```
 
+当前 Web baseline 在完整 upload session 协议前，先实现了 `POST /libraries/{id}/upload` 的单文件直传；它同样返回 `job_id + upload_id`，并让文件先落到 `staging/uploads`。
+
 ### 6.13 JobState
 
 ```ts
@@ -400,10 +402,43 @@ interface JobState {
   id: ID
   type: JobType
   status: JobStatus
-  stage?: ProcessingStage
+  stage?: JobStage
+  progress?: number // 0..1
   resource_id?: ID
   library_id?: ID
+  source_type?: SourceMode | 'library_scan_request' | 'scheduler' | 'metadata_refresh_request'
+  source_path?: string // admin-only
+  target_path?: string // admin-only
+  quarantine_path?: string // admin-only
   message?: string
+  error_code?: string
+  retryable?: boolean
+  attempt?: number
+  retry_of_job_id?: ID
+  created_at: Timestamp
+  updated_at: Timestamp
+}
+```
+
+### 6.14 QuarantineEntry
+
+```ts
+interface QuarantineEntry {
+  job_id: ID
+  job_type: JobType
+  library_id?: ID
+  library_name?: string
+  source_path?: string // admin-only
+  target_path?: string // admin-only
+  quarantine_path: string // admin-only
+  message?: string
+  error_code?: string
+  retryable?: boolean
+  attempt?: number
+  exists: boolean
+  is_directory: boolean
+  size_bytes?: number
+  file_count?: number
   created_at: Timestamp
   updated_at: Timestamp
 }

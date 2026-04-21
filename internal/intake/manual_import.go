@@ -122,7 +122,7 @@ func validateSourceType(libraryType model.LibraryType, sourcePath string, isDire
 			return nil
 		}
 		if _, ok := mangaArchiveExtensions[ext]; !ok {
-			return fmt.Errorf("manga import requires a chapter directory or zip/cbz archive")
+			return fmt.Errorf("manga import requires a series directory or zip/cbz chapter archive")
 		}
 	default:
 		return fmt.Errorf("unsupported library type %q", libraryType)

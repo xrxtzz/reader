@@ -12,6 +12,7 @@ import (
 	"github.com/xrxtzz/reader/internal/metadata"
 	"github.com/xrxtzz/reader/internal/model"
 	"github.com/xrxtzz/reader/internal/search"
+	"github.com/xrxtzz/reader/internal/storage"
 )
 
 type Server struct {
@@ -21,6 +22,7 @@ type Server struct {
 	searchIndex   *search.Index
 	metadata      *metadata.Service
 	log           *slog.Logger
+	runtimeRoot   string
 	mediaRoots    []string
 	onScanRequest func(model.Library) error
 }
@@ -32,6 +34,7 @@ func New(db *sql.DB, authService *auth.Service, searchIdx *search.Index, metaSvc
 		searchIndex: searchIdx,
 		metadata:    metaSvc,
 		log:         slog.Default(),
+		runtimeRoot: storage.RuntimeRoot(""),
 	}
 	s.setupRoutes()
 	return s
@@ -85,9 +88,12 @@ func (s *Server) setupRoutes() {
 			r.Delete("/libraries/{id}", s.handleDeleteLibrary)
 			r.Post("/libraries/{id}/scan", s.handleScanLibrary)
 			r.Post("/libraries/{id}/import", s.handleImportLibrary)
+			r.Post("/libraries/{id}/upload", s.handleUploadLibrary)
 
 			// Jobs
 			r.Get("/jobs", s.handleListJobs)
+			r.Post("/jobs/{id}/retry", s.handleRetryJob)
+			r.Get("/quarantine", s.handleListQuarantineEntries)
 
 			// Books
 			r.Get("/books", s.handleListBooks)

@@ -439,6 +439,21 @@ img {
   background: rgba(255, 255, 255, 0.74);
 }
 
+.job-progress {
+  width: min(18rem, 100%);
+  height: 0.45rem;
+  margin-top: 0.25rem;
+  border-radius: 999px;
+  background: rgba(31, 62, 98, 0.12);
+  overflow: hidden;
+}
+
+.job-progress-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2d5d8f, #4f86be);
+}
+
 .interactive-row {
   cursor: pointer;
   transition: transform 120ms ease, border-color 120ms ease, background-color 120ms ease;

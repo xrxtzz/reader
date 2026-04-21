@@ -17,11 +17,15 @@ function accessToken(): string | null {
   return typeof window === 'undefined' ? null : localStorage.getItem('access_token');
 }
 
+function isFormDataBody(body: BodyInit | null | undefined): body is FormData {
+  return typeof FormData !== 'undefined' && body instanceof FormData;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = new Headers(options?.headers);
   const token = accessToken();
 
-  if (options?.body && !headers.has('Content-Type')) {
+  if (options?.body && !isFormDataBody(options.body) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {
@@ -34,7 +38,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     const refreshed = await tryRefresh();
     if (refreshed) {
       const retryHeaders = new Headers(options?.headers);
-      if (options?.body && !retryHeaders.has('Content-Type')) {
+      if (options?.body && !isFormDataBody(options.body) && !retryHeaders.has('Content-Type')) {
         retryHeaders.set('Content-Type', 'application/json');
       }
       const freshToken = accessToken();
@@ -122,8 +126,10 @@ export type LibraryType = 'book' | 'manga' | 'paper';
 export type ImportPolicy = 'reference' | 'copy' | 'move' | 'hardlink';
 export type ScanMode = 'auto' | 'manual';
 export type UserRole = 'admin' | 'user';
-export type JobType = 'scan' | 'manual_import' | 'metadata_refresh';
+export type JobType = 'scan' | 'upload' | 'manual_import' | 'metadata_refresh';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+export type JobStage = 'accepted' | 'staged' | 'importing' | 'scanning' | 'refreshing_metadata' | 'applying_metadata' | 'published' | 'failed';
+export type JobSourceType = 'library_scan_request' | 'watch_folder' | 'upload' | 'scheduler' | 'manual_import' | 'metadata_refresh_request';
 export type SearchResultType = 'book' | 'manga' | 'paper';
 export type LibrarySourceStatus = 'available' | 'missing' | 'invalid' | 'inaccessible';
 export type ReadingContentType = 'book' | 'manga' | 'paper';
@@ -177,14 +183,44 @@ export interface Job {
   id: string;
   type: JobType;
   status: JobStatus;
+  stage?: JobStage;
+  progress?: number;
   resource_id?: string;
   library_id?: string;
+  source_type?: JobSourceType;
+  source_path?: string;
+  target_path?: string;
+  quarantine_path?: string;
   message?: string;
+  error_code?: string;
+  retryable?: boolean;
+  attempt?: number;
+  retry_of_job_id?: string;
   created_at: string;
   updated_at: string;
 }
 
 export type JobListResponse = Job[];
+
+export interface QuarantineEntry {
+  job_id: string;
+  job_type: JobType;
+  library_id?: string;
+  library_name?: string;
+  source_path?: string;
+  target_path?: string;
+  quarantine_path: string;
+  message?: string;
+  error_code?: string;
+  retryable?: boolean;
+  attempt?: number;
+  exists: boolean;
+  is_directory: boolean;
+  size_bytes?: number;
+  file_count?: number;
+  created_at: string;
+  updated_at: string;
+}
 
 export interface JobAck {
   status: 'queued' | 'accepted';
@@ -198,6 +234,11 @@ export interface ScanLibraryAck extends JobAck {
 
 export interface ImportLibraryAck extends JobAck {
   resource_id: string;
+}
+
+export interface UploadLibraryAck extends JobAck {
+  resource_id: string;
+  upload_id: string;
 }
 
 export interface MetadataRefreshAck extends JobAck {
@@ -331,6 +372,19 @@ export const api = {
     request<ScanLibraryAck>(`/libraries/${id}/scan`, { method: 'POST' }),
   importLibrary: (id: string, data: { source_path: string }) =>
     request<ImportLibraryAck>(`/libraries/${id}/import`, { method: 'POST', body: JSON.stringify(data) }),
+  uploadLibrary: (id: string, file: File) => {
+    const form = new FormData();
+    form.set('file', file);
+    return request<UploadLibraryAck>(`/libraries/${id}/upload`, { method: 'POST', body: form });
+  },
+  retryJob: (id: string) =>
+    request<JobAck>(`/jobs/${id}/retry`, { method: 'POST' }),
+  getQuarantineEntries: (libraryId?: string) => {
+    const qs = new URLSearchParams();
+    if (libraryId) qs.set('library_id', libraryId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<QuarantineEntry[]>(`/quarantine${suffix}`);
+  },
 
   getJobs: (params?: { type?: JobType; status?: JobStatus; libraryId?: string; resourceId?: string }) => {
     const qs = new URLSearchParams();

@@ -137,7 +137,13 @@ func (w *Watcher) queueLibraryRescan(lib model.Library, filePath string) {
 
 	w.log.Info("file change detected, rescanning", "library", lib.Name, "trigger", filePath)
 	if w.jobRunner != nil {
-		jobID, err := w.jobRunner.QueueLibraryScan(lib)
+		jobID, err := w.jobRunner.QueueLibraryScan(lib, model.JobRuntimeDetails{
+			Stage:      model.JobStageAccepted,
+			Progress:   0,
+			SourceType: model.JobSourceWatchFolder,
+			SourcePath: filePath,
+			Message:    "Queued rescan from filesystem change",
+		}, model.JobQueueOptions{Retryable: true})
 		if err != nil {
 			w.log.Error("failed to queue rescan job", "library", lib.Name, "trigger", filePath, "error", err)
 		} else {

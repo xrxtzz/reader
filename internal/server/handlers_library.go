@@ -3,10 +3,12 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -36,6 +38,13 @@ type updateLibraryRequest struct {
 
 type importLibraryRequest struct {
 	SourcePath string `json:"source_path"`
+}
+
+type uploadLibraryResponse struct {
+	Status     string `json:"status"`
+	JobID      string `json:"job_id"`
+	ResourceID string `json:"resource_id"`
+	UploadID   string `json:"upload_id"`
 }
 
 type librarySourceResponse struct {
@@ -414,7 +423,13 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := s.queueJob(model.JobTypeScan, lib.ID, lib.ID, func(jobID string) {
+	jobID, err := s.queueJob(model.JobTypeScan, lib.ID, lib.ID, model.JobRuntimeDetails{
+		Stage:      model.JobStageAccepted,
+		Progress:   0,
+		SourceType: model.JobSourceLibraryScanRequest,
+		SourcePath: lib.Path,
+		Message:    "Queued library scan",
+	}, model.JobQueueOptions{Retryable: true}, func(jobID string) {
 		s.runScanJob(jobID, lib)
 	})
 	if err != nil {
@@ -468,9 +483,14 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, err := s.queueJob(model.JobTypeManualImport, lib.ID, lib.ID, func(jobID string) {
-		s.runImportJob(jobID, plan)
-	})
+	jobID, err := s.queueManualImportJob(plan, model.JobRuntimeDetails{
+		Stage:      model.JobStageAccepted,
+		Progress:   0,
+		SourceType: model.JobSourceManualImport,
+		SourcePath: plan.SourcePath,
+		TargetPath: plan.DestinationPath,
+		Message:    "Queued manual import",
+	}, model.JobQueueOptions{Retryable: true})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue import"})
 		return
@@ -480,6 +500,82 @@ func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
 		Status:     string(model.JobStatusQueued),
 		JobID:      jobID,
 		ResourceID: lib.ID,
+	})
+}
+
+func (s *Server) handleUploadLibrary(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+	if s.onScanRequest == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"scan worker not configured"})
+		return
+	}
+
+	lib, err := s.getLibraryByID(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
+		return
+	}
+
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid multipart form"})
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+
+	file, fileHeader, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"file is required"})
+		return
+	}
+	defer file.Close()
+
+	filename := sanitizeUploadFilename(fileHeader.Filename)
+	if filename == "" {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"file name is required"})
+		return
+	}
+
+	uploadID := uuid.New().String()
+	stagedPath, err := s.saveUploadToStaging(lib.ID, uploadID, filename, file)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to stage upload"})
+		return
+	}
+
+	plan, err := intake.PrepareManualImport(lib, stagedPath, s.uploadAllowedRoots())
+	if err != nil {
+		s.cleanupStagedUpload(stagedPath)
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+
+	jobID, err := s.queueJob(model.JobTypeUpload, lib.ID, lib.ID, model.JobRuntimeDetails{
+		Stage:      model.JobStageAccepted,
+		Progress:   0,
+		SourceType: model.JobSourceUpload,
+		SourcePath: plan.SourcePath,
+		TargetPath: plan.DestinationPath,
+		Message:    "Queued upload",
+	}, model.JobQueueOptions{Retryable: true}, func(jobID string) {
+		s.runUploadJob(jobID, plan)
+	})
+	if err != nil {
+		s.cleanupStagedUpload(stagedPath)
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue upload"})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, uploadLibraryResponse{
+		Status:     string(model.JobStatusQueued),
+		JobID:      jobID,
+		ResourceID: lib.ID,
+		UploadID:   uploadID,
 	})
 }
 
@@ -603,18 +699,74 @@ func inspectLibrarySource(root string) librarySourceResponse {
 }
 
 func (s *Server) runScanJob(jobID string, lib model.Library) {
-	s.runJob(jobID, func() error {
-		return s.onScanRequest(lib)
-	})
+	s.runJob(
+		jobID,
+		model.JobRuntimeDetails{
+			Stage:    model.JobStageScanning,
+			Progress: 0.35,
+			Message:  "Scanning library contents",
+		},
+		model.JobRuntimeDetails{
+			Stage:    model.JobStagePublished,
+			Progress: 1,
+			Message:  "Library scan completed",
+		},
+		"scan_failed",
+		func() error {
+			return s.onScanRequest(lib)
+		},
+	)
 }
 
 func (s *Server) runImportJob(jobID string, plan intake.ManualImportPlan) {
-	if err := s.setJobState(jobID, model.JobStatusRunning, "Preparing import"); err != nil && s.log != nil {
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:    model.JobStageImporting,
+		Progress: 0.35,
+		Message:  "Applying import policy to source content",
+	}); err != nil && s.log != nil {
 		s.log.Error("failed to update import job state", "job_id", jobID, "status", model.JobStatusRunning, "error", err)
 	}
 
+	conflictMessage, err := s.detectFingerprintConflict(plan.Library, plan.SourcePath, plan.IsDirectory)
+	if err != nil {
+		quarantinePath := s.currentQuarantinePath(plan.SourcePath)
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.35,
+			QuarantinePath: quarantinePath,
+			Message:        err.Error(),
+			ErrorCode:      "import_identify_failed",
+		}); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed import identify state", "job_id", jobID, "error", updateErr)
+		}
+		return
+	}
+	if conflictMessage != "" {
+		quarantinePath := s.currentQuarantinePath(plan.SourcePath)
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.35,
+			QuarantinePath: quarantinePath,
+			Message:        conflictMessage,
+			ErrorCode:      "fingerprint_conflict",
+		}); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed import conflict state", "job_id", jobID, "error", updateErr)
+		}
+		return
+	}
+
 	if err := intake.ExecuteManualImport(plan); err != nil {
-		if updateErr := s.setJobState(jobID, model.JobStatusFailed, err.Error()); updateErr != nil && s.log != nil {
+		quarantinePath, quarantineErr := s.quarantineManualImportPlan(jobID, plan)
+		if quarantineErr != nil && s.log != nil {
+			s.log.Error("failed to quarantine manual import failure", "job_id", jobID, "error", quarantineErr)
+		}
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.35,
+			QuarantinePath: quarantinePath,
+			Message:        err.Error(),
+			ErrorCode:      "import_execute_failed",
+		}); updateErr != nil && s.log != nil {
 			s.log.Error("failed to persist failed import job state", "job_id", jobID, "error", updateErr)
 		}
 		if s.log != nil {
@@ -623,12 +775,26 @@ func (s *Server) runImportJob(jobID string, plan intake.ManualImportPlan) {
 		return
 	}
 
-	if err := s.setJobState(jobID, model.JobStatusRunning, "Scanning imported content"); err != nil && s.log != nil {
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:    model.JobStageScanning,
+		Progress: 0.8,
+		Message:  "Scanning imported content",
+	}); err != nil && s.log != nil {
 		s.log.Error("failed to update import job message", "job_id", jobID, "error", err)
 	}
 
 	if err := s.onScanRequest(plan.Library); err != nil {
-		if updateErr := s.setJobState(jobID, model.JobStatusFailed, err.Error()); updateErr != nil && s.log != nil {
+		quarantinePath, quarantineErr := s.quarantineManualImportPlan(jobID, plan)
+		if quarantineErr != nil && s.log != nil {
+			s.log.Error("failed to quarantine manual import scan failure", "job_id", jobID, "error", quarantineErr)
+		}
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.8,
+			QuarantinePath: quarantinePath,
+			Message:        err.Error(),
+			ErrorCode:      "import_scan_failed",
+		}); updateErr != nil && s.log != nil {
 			s.log.Error("failed to persist failed import scan state", "job_id", jobID, "error", updateErr)
 		}
 		if s.log != nil {
@@ -637,7 +803,200 @@ func (s *Server) runImportJob(jobID string, plan intake.ManualImportPlan) {
 		return
 	}
 
-	if err := s.setJobState(jobID, model.JobStatusSucceeded, fmt.Sprintf("Imported %s", filepath.Base(plan.SourcePath))); err != nil && s.log != nil {
+	if err := s.cleanupManagedUploadPath(plan.SourcePath); err != nil && s.log != nil {
+		s.log.Error("failed to cleanup managed manual import source", "job_id", jobID, "path", plan.SourcePath, "error", err)
+	}
+
+	if err := s.setJobState(jobID, model.JobStatusSucceeded, model.JobRuntimeDetails{
+		Stage:    model.JobStagePublished,
+		Progress: 1,
+		Message:  fmt.Sprintf("Imported %s", filepath.Base(plan.SourcePath)),
+	}); err != nil && s.log != nil {
 		s.log.Error("failed to persist successful import job state", "job_id", jobID, "error", err)
 	}
+}
+
+func (s *Server) runUploadJob(jobID string, plan intake.ManualImportPlan) {
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:      model.JobStageStaged,
+		Progress:   0.2,
+		TargetPath: plan.DestinationPath,
+		Message:    "Stored upload in staging",
+	}); err != nil && s.log != nil {
+		s.log.Error("failed to update upload job stage", "job_id", jobID, "stage", model.JobStageStaged, "error", err)
+	}
+
+	conflictMessage, err := s.detectFingerprintConflict(plan.Library, plan.SourcePath, plan.IsDirectory)
+	if err != nil {
+		quarantinePath, quarantineErr := s.quarantineUploadPlan(jobID, plan)
+		if quarantineErr != nil && s.log != nil {
+			s.log.Error("failed to quarantine upload identify failure", "job_id", jobID, "error", quarantineErr)
+		}
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.2,
+			TargetPath:     plan.DestinationPath,
+			QuarantinePath: quarantinePath,
+			Message:        err.Error(),
+			ErrorCode:      "upload_identify_failed",
+		}); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed upload identify state", "job_id", jobID, "error", updateErr)
+		}
+		return
+	}
+	if conflictMessage != "" {
+		quarantinePath, quarantineErr := s.quarantineUploadPlan(jobID, plan)
+		if quarantineErr != nil && s.log != nil {
+			s.log.Error("failed to quarantine upload conflict", "job_id", jobID, "error", quarantineErr)
+		}
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.2,
+			TargetPath:     plan.DestinationPath,
+			QuarantinePath: quarantinePath,
+			Message:        conflictMessage,
+			ErrorCode:      "fingerprint_conflict",
+		}); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed upload conflict state", "job_id", jobID, "error", updateErr)
+		}
+		return
+	}
+
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:      model.JobStageImporting,
+		Progress:   0.55,
+		TargetPath: plan.DestinationPath,
+		Message:    "Publishing uploaded content into library",
+	}); err != nil && s.log != nil {
+		s.log.Error("failed to update upload job stage", "job_id", jobID, "stage", model.JobStageImporting, "error", err)
+	}
+
+	if err := intake.ExecuteManualImport(plan); err != nil {
+		quarantinePath, quarantineErr := s.quarantineUploadPlan(jobID, plan)
+		if quarantineErr != nil && s.log != nil {
+			s.log.Error("failed to quarantine upload import failure", "job_id", jobID, "error", quarantineErr)
+		}
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.55,
+			TargetPath:     plan.DestinationPath,
+			QuarantinePath: quarantinePath,
+			Message:        err.Error(),
+			ErrorCode:      "upload_import_failed",
+		}); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed upload import state", "job_id", jobID, "error", updateErr)
+		}
+		if s.log != nil {
+			s.log.Error("upload import failed", "job_id", jobID, "library", plan.Library.Name, "source", plan.SourcePath, "error", err)
+		}
+		return
+	}
+
+	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
+		Stage:      model.JobStageScanning,
+		Progress:   0.85,
+		TargetPath: plan.DestinationPath,
+		Message:    "Scanning uploaded content",
+	}); err != nil && s.log != nil {
+		s.log.Error("failed to update upload scan stage", "job_id", jobID, "error", err)
+	}
+
+	if err := s.onScanRequest(plan.Library); err != nil {
+		quarantinePath, quarantineErr := s.quarantineUploadPlan(jobID, plan)
+		if quarantineErr != nil && s.log != nil {
+			s.log.Error("failed to quarantine upload scan failure", "job_id", jobID, "error", quarantineErr)
+		}
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, model.JobRuntimeDetails{
+			Stage:          model.JobStageFailed,
+			Progress:       0.85,
+			TargetPath:     plan.DestinationPath,
+			QuarantinePath: quarantinePath,
+			Message:        err.Error(),
+			ErrorCode:      "upload_scan_failed",
+		}); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed upload scan state", "job_id", jobID, "error", updateErr)
+		}
+		if s.log != nil {
+			s.log.Error("upload scan failed", "job_id", jobID, "library", plan.Library.Name, "error", err)
+		}
+		return
+	}
+
+	if err := s.cleanupManagedUploadPath(plan.SourcePath); err != nil && s.log != nil {
+		s.log.Error("failed to cleanup managed upload source", "job_id", jobID, "path", plan.SourcePath, "error", err)
+	}
+
+	if err := s.setJobState(jobID, model.JobStatusSucceeded, model.JobRuntimeDetails{
+		Stage:      model.JobStagePublished,
+		Progress:   1,
+		TargetPath: plan.DestinationPath,
+		Message:    fmt.Sprintf("Uploaded %s", filepath.Base(plan.DestinationPath)),
+	}); err != nil && s.log != nil {
+		s.log.Error("failed to persist successful upload job state", "job_id", jobID, "error", err)
+	}
+}
+
+func (s *Server) uploadAllowedRoots() []string {
+	roots := make([]string, 0, len(s.mediaRoots)+2)
+	roots = append(roots, s.mediaRoots...)
+	roots = append(roots, s.uploadStagingRoot())
+	roots = append(roots, s.quarantineRoot())
+	return roots
+}
+
+func (s *Server) uploadStagingRoot() string {
+	return storage.UploadsRoot(s.runtimeRoot)
+}
+
+func (s *Server) quarantineRoot() string {
+	return storage.QuarantineRoot(s.runtimeRoot)
+}
+
+func (s *Server) saveUploadToStaging(libraryID, uploadID, filename string, source io.Reader) (string, error) {
+	targetDir := filepath.Join(s.uploadStagingRoot(), libraryID, uploadID)
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return "", fmt.Errorf("create upload staging directory: %w", err)
+	}
+
+	targetPath := filepath.Join(targetDir, filename)
+	targetFile, err := os.OpenFile(targetPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", fmt.Errorf("create staged upload: %w", err)
+	}
+	defer targetFile.Close()
+
+	if _, err := io.Copy(targetFile, source); err != nil {
+		_ = os.Remove(targetPath)
+		return "", fmt.Errorf("write staged upload: %w", err)
+	}
+
+	return targetPath, nil
+}
+
+func (s *Server) cleanupStagedUpload(path string) error {
+	if path == "" || !storage.IsWithinRoot(path, s.uploadStagingRoot()) {
+		return nil
+	}
+	if err := os.RemoveAll(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
+	parent := filepath.Dir(path)
+	if parent != s.uploadStagingRoot() {
+		if err := os.Remove(parent); err != nil && !os.IsNotExist(err) {
+			if !strings.Contains(err.Error(), "directory not empty") {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func sanitizeUploadFilename(name string) string {
+	normalized := strings.TrimSpace(strings.ReplaceAll(name, "\\", "/"))
+	base := filepath.Base(normalized)
+	if base == "." || base == "" {
+		return ""
+	}
+	return strings.TrimSpace(base)
 }

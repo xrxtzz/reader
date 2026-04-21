@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../api/client';
-import type { ImportLibraryAck, Job, Library, LibraryDirectoryListing, LibrarySource, User } from '../api/client';
+import type { ImportLibraryAck, Job, Library, LibraryDirectoryListing, LibrarySource, QuarantineEntry, UploadLibraryAck, User } from '../api/client';
 import { useAuthStore } from '../store/auth';
 import Workbench from './Workbench';
 
@@ -11,6 +11,7 @@ interface BootstrapWorkbenchOptions {
   libraries?: Library[];
   sources?: LibrarySource[];
   jobs?: Job[];
+  quarantineEntries?: QuarantineEntry[];
   users?: User[];
   listings?: Record<string, LibraryDirectoryListing>;
 }
@@ -27,6 +28,7 @@ function bootstrapWorkbench({
     },
   ],
   jobs = [],
+  quarantineEntries = [],
   users = [],
   listings = {
     '/media/books': {
@@ -39,6 +41,7 @@ function bootstrapWorkbench({
   vi.spyOn(api, 'getLibraries').mockResolvedValue(libraries);
   vi.spyOn(api, 'getLibrarySources').mockResolvedValue(sources);
   vi.spyOn(api, 'getJobs').mockResolvedValue(jobs);
+  vi.spyOn(api, 'getQuarantineEntries').mockResolvedValue(quarantineEntries);
   vi.spyOn(api, 'getUsers').mockResolvedValue(users);
   vi.spyOn(api, 'getLibraryDirectories').mockImplementation(async (path: string) => {
     return listings[path] || { path, directories: [], files: [] };
@@ -89,9 +92,13 @@ describe('Workbench', () => {
           id: 'job-1',
           type: 'metadata_refresh',
           status: 'failed',
+          stage: 'applying_metadata',
+          progress: 0.8,
           resource_id: 'paper-1',
           library_id: 'papers',
           message: 'Crossref request failed',
+          source_type: 'metadata_refresh_request',
+          error_code: 'metadata_refresh_failed',
           created_at: '2026-04-20T00:00:00Z',
           updated_at: '2026-04-20T00:05:00Z',
         },
@@ -106,6 +113,7 @@ describe('Workbench', () => {
 
     expect(screen.getByRole('heading', { name: 'metadata refresh' })).toBeInTheDocument();
     expect(screen.getByText('Crossref request failed')).toBeInTheDocument();
+    expect(screen.getByText('applying metadata · 80% · error metadata_refresh_failed')).toBeInTheDocument();
   });
 
   it('prevents submit when the selected path conflicts with another library', async () => {
@@ -181,6 +189,7 @@ describe('Workbench', () => {
       },
     ]);
     vi.spyOn(api, 'getJobs').mockResolvedValue([]);
+    vi.spyOn(api, 'getQuarantineEntries').mockResolvedValue([]);
     vi.spyOn(api, 'getUsers').mockResolvedValue([]);
     vi.spyOn(api, 'getLibraryDirectories').mockImplementation(async (path: string) => {
       if (path === '/media') {
@@ -327,5 +336,109 @@ describe('Workbench', () => {
       }),
     );
     expect(await screen.findByText('Queued import for guard.epub (job-import-1).')).toBeInTheDocument();
+  });
+
+  it('queues uploads for writable non-reference libraries', async () => {
+    bootstrapWorkbench({
+      libraries: [
+        {
+          id: 'library-1',
+          name: 'Books',
+          type: 'book',
+          path: '/media/books-library',
+          scan_mode: 'manual',
+          writable: true,
+          import_policy: 'copy',
+          created_at: '2026-04-20T00:00:00Z',
+        },
+      ],
+    });
+    const uploadAck: UploadLibraryAck = {
+      status: 'queued',
+      job_id: 'job-upload-1',
+      resource_id: 'library-1',
+      upload_id: 'upload-1',
+    };
+    const uploadLibrary = vi.spyOn(api, 'uploadLibrary').mockResolvedValue(uploadAck);
+
+    render(<Workbench />);
+
+    const file = new File(['epub-data'], 'guard.epub', { type: 'application/epub+zip' });
+    fireEvent.change(await screen.findByLabelText('Upload file'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Upload file' }));
+
+    await waitFor(() => expect(uploadLibrary).toHaveBeenCalledWith('library-1', file));
+    expect(await screen.findByText('Queued upload for guard.epub (job-upload-1).')).toBeInTheDocument();
+  });
+
+  it('retries failed retryable jobs from the jobs panel', async () => {
+    bootstrapWorkbench({
+      jobs: [
+        {
+          id: 'job-1',
+          type: 'upload',
+          status: 'failed',
+          stage: 'failed',
+          progress: 0.2,
+          library_id: 'library-1',
+          source_type: 'upload',
+          source_path: '/data/staging/uploads/library-1/upload-1/guard.epub',
+          quarantine_path: '/data/quarantine/library-1/job-1/guard.epub',
+          message: 'content fingerprint already exists',
+          error_code: 'fingerprint_conflict',
+          retryable: true,
+          attempt: 1,
+          created_at: '2026-04-20T00:00:00Z',
+          updated_at: '2026-04-20T00:05:00Z',
+        },
+      ],
+    });
+    const retryJob = vi.spyOn(api, 'retryJob').mockResolvedValue({
+      status: 'queued',
+      job_id: 'job-2',
+      resource_id: 'library-1',
+    });
+
+    render(<Workbench />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+    await waitFor(() => expect(retryJob).toHaveBeenCalledWith('job-1'));
+    expect(await screen.findByText('Queued retry for upload (job-2).')).toBeInTheDocument();
+  });
+
+  it('renders dedicated quarantine entries with filesystem state', async () => {
+    bootstrapWorkbench({
+      quarantineEntries: [
+        {
+          job_id: 'job-1',
+          job_type: 'manual_import',
+          library_id: 'library-1',
+          library_name: 'Books',
+          source_path: '/media/drop/retry.epub',
+          target_path: '/media/books/retry.epub',
+          quarantine_path: '/data/quarantine/library-1/job-1/retry.epub',
+          message: 'scan failed',
+          error_code: 'import_scan_failed',
+          retryable: true,
+          attempt: 1,
+          exists: true,
+          is_directory: false,
+          size_bytes: 128,
+          file_count: 1,
+          created_at: '2026-04-20T00:00:00Z',
+          updated_at: '2026-04-20T00:05:00Z',
+        },
+      ],
+    });
+
+    render(<Workbench />);
+
+    expect(await screen.findByRole('heading', { name: 'retry.epub' })).toBeInTheDocument();
+    expect(screen.getByText('Quarantine /data/quarantine/library-1/job-1/retry.epub')).toBeInTheDocument();
+    expect(screen.getByText('library Books · manual import · attempt 1 · error import_scan_failed')).toBeInTheDocument();
+    expect(screen.getByText('file · 128 B')).toBeInTheDocument();
   });
 });

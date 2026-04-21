@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const DefaultRuntimeRoot = "/data"
+
 func NormalizeRoots(roots []string) []string {
 	seen := make(map[string]struct{}, len(roots))
 	normalized := make([]string, 0, len(roots))
@@ -83,4 +85,23 @@ func PathsOverlap(pathA, pathB string) bool {
 	cleanA := filepath.Clean(pathA)
 	cleanB := filepath.Clean(pathB)
 	return IsWithinRoot(cleanA, cleanB) || IsWithinRoot(cleanB, cleanA)
+}
+
+func RuntimeRoot(root string) string {
+	if root == "" {
+		return DefaultRuntimeRoot
+	}
+	return filepath.Clean(root)
+}
+
+func StagingRoot(runtimeRoot string) string {
+	return filepath.Join(RuntimeRoot(runtimeRoot), "staging")
+}
+
+func UploadsRoot(runtimeRoot string) string {
+	return filepath.Join(StagingRoot(runtimeRoot), "uploads")
+}
+
+func QuarantineRoot(runtimeRoot string) string {
+	return filepath.Join(RuntimeRoot(runtimeRoot), "quarantine")
 }

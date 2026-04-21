@@ -18,6 +18,7 @@ import (
 	"github.com/xrxtzz/reader/internal/scanner"
 	"github.com/xrxtzz/reader/internal/search"
 	"github.com/xrxtzz/reader/internal/server"
+	"github.com/xrxtzz/reader/internal/storage"
 	"github.com/xrxtzz/reader/web"
 )
 
@@ -39,6 +40,8 @@ func main() {
 		filepath.Dir(cfg.Database.Path),
 		cfg.Thumbnails.Path,
 		filepath.Dir(cfg.Search.IndexPath),
+		storage.UploadsRoot(cfg.Storage.RuntimeRoot),
+		storage.QuarantineRoot(cfg.Storage.RuntimeRoot),
 	} {
 		if dir != "" {
 			os.MkdirAll(dir, 0755)
@@ -95,6 +98,7 @@ func main() {
 
 	// Initialize server
 	srv := server.New(database, authService, searchIdx, metaSvc)
+	srv.SetRuntimeRoot(cfg.Storage.RuntimeRoot)
 	srv.SetAllowedMediaRoots(cfg.Storage.MediaRoots)
 	srv.SetScanCallback(func(lib model.Library) error {
 		return sc.ScanLibrary(lib)
@@ -212,7 +216,13 @@ func scanAllLibraries(database *sql.DB, jobRunner *scanner.ScanJobRunner, logger
 			continue
 		}
 		logger.Info("periodic scan starting", "library", lib.Name)
-		jobID, err := jobRunner.QueueLibraryScan(lib)
+		jobID, err := jobRunner.QueueLibraryScan(lib, model.JobRuntimeDetails{
+			Stage:      model.JobStageAccepted,
+			Progress:   0,
+			SourceType: model.JobSourceScheduler,
+			SourcePath: lib.Path,
+			Message:    "Queued periodic scan",
+		}, model.JobQueueOptions{Retryable: true})
 		if err != nil {
 			logger.Error("periodic scan failed to queue", "library", lib.Name, "error", err)
 			continue

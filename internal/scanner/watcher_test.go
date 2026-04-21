@@ -41,8 +41,16 @@ func TestWatcherRescanLibraryContainingQueuesSucceededJob(t *testing.T) {
 	w.rescanLibraryContaining(triggerPath)
 
 	jobID, message := waitForScannerLibraryJob(t, database, lib.ID, model.JobStatusSucceeded)
-	if message != "" {
-		t.Fatalf("expected succeeded watcher job %q to have empty message, got %q", jobID, message)
+	if message != "Library scan completed" {
+		t.Fatalf("expected succeeded watcher job %q to record completion message, got %q", jobID, message)
+	}
+
+	var sourceType, sourcePath string
+	if err := database.QueryRow("SELECT COALESCE(source_type, ''), COALESCE(source_path, '') FROM jobs WHERE id = ?", jobID).Scan(&sourceType, &sourcePath); err != nil {
+		t.Fatalf("query watcher job source details: %v", err)
+	}
+	if sourceType != string(model.JobSourceWatchFolder) || sourcePath != triggerPath {
+		t.Fatalf("unexpected watcher job source details: source_type=%q source_path=%q", sourceType, sourcePath)
 	}
 
 	var books int
@@ -91,8 +99,8 @@ func TestWatcherDetectsNestedFileCreateAndQueuesSucceededJob(t *testing.T) {
 	}
 
 	jobID, message := waitForScannerLibraryJob(t, database, lib.ID, model.JobStatusSucceeded)
-	if message != "" {
-		t.Fatalf("expected succeeded watcher job %q to have empty message, got %q", jobID, message)
+	if message != "Library scan completed" {
+		t.Fatalf("expected succeeded watcher job %q to record completion message, got %q", jobID, message)
 	}
 
 	var books int
@@ -224,6 +232,121 @@ func TestWatcherDeleteEventRemovesMissingBookRecord(t *testing.T) {
 	}
 	if books != 0 {
 		t.Fatalf("expected missing book to be removed after watcher rescan, got %d", books)
+	}
+}
+
+func TestScannerReconcilesBookRenameByFingerprint(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+
+	libraryPath := t.TempDir()
+	originalPath := filepath.Join(libraryPath, "original.epub")
+	if err := os.WriteFile(originalPath, []byte("same-bytes"), 0o644); err != nil {
+		t.Fatalf("write original file: %v", err)
+	}
+
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Rename Books",
+		Type:         model.LibraryTypeBook,
+		Path:         libraryPath,
+		ScanMode:     "manual",
+		Writable:     false,
+		ImportPolicy: model.ImportReference,
+	})
+
+	sc := New(database, logger, nil)
+	if err := sc.ScanLibrary(lib); err != nil {
+		t.Fatalf("initial scan: %v", err)
+	}
+
+	renamedPath := filepath.Join(libraryPath, "renamed.epub")
+	if err := os.Rename(originalPath, renamedPath); err != nil {
+		t.Fatalf("rename file: %v", err)
+	}
+
+	if err := sc.ScanLibrary(lib); err != nil {
+		t.Fatalf("rescan after rename: %v", err)
+	}
+
+	var books int
+	if err := database.QueryRow("SELECT COUNT(*) FROM books WHERE library_id = ?", lib.ID).Scan(&books); err != nil {
+		t.Fatalf("count books: %v", err)
+	}
+	if books != 1 {
+		t.Fatalf("expected renamed book to reconcile into one record, got %d", books)
+	}
+
+	var filePath string
+	if err := database.QueryRow("SELECT file_path FROM books WHERE library_id = ?", lib.ID).Scan(&filePath); err != nil {
+		t.Fatalf("query renamed book path: %v", err)
+	}
+	if filePath != renamedPath {
+		t.Fatalf("expected reconciled file path %q, got %q", renamedPath, filePath)
+	}
+}
+
+func TestScannerReconcilesMangaSeriesRenameByFingerprint(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+
+	libraryPath := t.TempDir()
+	originalSeriesPath := filepath.Join(libraryPath, "Series A", "001")
+	if err := os.MkdirAll(originalSeriesPath, 0o755); err != nil {
+		t.Fatalf("mkdir original series: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(originalSeriesPath, "001.jpg"), []byte("same-page"), 0o644); err != nil {
+		t.Fatalf("write original manga page: %v", err)
+	}
+
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Rename Manga",
+		Type:         model.LibraryTypeManga,
+		Path:         libraryPath,
+		ScanMode:     "manual",
+		Writable:     false,
+		ImportPolicy: model.ImportReference,
+	})
+
+	sc := New(database, logger, nil)
+	if err := sc.ScanLibrary(lib); err != nil {
+		t.Fatalf("initial scan: %v", err)
+	}
+
+	var originalSeriesID string
+	if err := database.QueryRow("SELECT id FROM manga_series WHERE library_id = ?", lib.ID).Scan(&originalSeriesID); err != nil {
+		t.Fatalf("query original manga series: %v", err)
+	}
+
+	renamedSeriesPath := filepath.Join(libraryPath, "Series Renamed")
+	if err := os.Rename(filepath.Join(libraryPath, "Series A"), renamedSeriesPath); err != nil {
+		t.Fatalf("rename manga series: %v", err)
+	}
+
+	if err := sc.ScanLibrary(lib); err != nil {
+		t.Fatalf("rescan after manga rename: %v", err)
+	}
+
+	var seriesCount int
+	if err := database.QueryRow("SELECT COUNT(*) FROM manga_series WHERE library_id = ?", lib.ID).Scan(&seriesCount); err != nil {
+		t.Fatalf("count manga series: %v", err)
+	}
+	if seriesCount != 1 {
+		t.Fatalf("expected renamed manga series to reconcile into one record, got %d", seriesCount)
+	}
+
+	var seriesID string
+	var title string
+	var sourcePath string
+	if err := database.QueryRow("SELECT id, title, COALESCE(source_path, '') FROM manga_series WHERE library_id = ?", lib.ID).Scan(&seriesID, &title, &sourcePath); err != nil {
+		t.Fatalf("query renamed manga series: %v", err)
+	}
+	if seriesID != originalSeriesID {
+		t.Fatalf("expected manga rename to preserve series id %q, got %q", originalSeriesID, seriesID)
+	}
+	if title != "Series Renamed" || sourcePath != renamedSeriesPath {
+		t.Fatalf("unexpected reconciled manga series state: title=%q source_path=%q", title, sourcePath)
 	}
 }
 

@@ -332,8 +332,8 @@
 - normalize / derivative / indexing job
 - metadata refresh request / job
 
-当前实现已经有一层基础 job 模型，至少覆盖手动 scan 和手动 metadata refresh。
-上传 / 导入 / 派生处理 / 自动扫描仍未完全并入同一套 operations 视图，后续要继续收敛。
+当前实现已经有一层基础 job 模型，覆盖手动 scan、自动 scan / watcher rescan、upload、manual import 和手动 metadata refresh，并开始补 stage / progress / source / target runtime。
+上传已并入 Workbench + jobs 的第一版 operations 视图，但派生处理和更复杂 intake 仍未完全收敛。
 
 ---
 
@@ -370,6 +370,7 @@
 
 - `IngestionSource`
 - `ImportJob`
+- `QuarantineEntry`
 - `DerivedAsset`
 
 ### 6.3 Catalog Capability
@@ -801,15 +802,17 @@
 
 ```json
 {
-  "status": "scan queued",
-  "library_id": "library-id"
+  "status": "queued",
+  "job_id": "job-id",
+  "resource_id": "library-id"
 }
 ```
 
 稳定要求：
 
 - 当前可将其视为轻量 ack
-- 后续应升级到 job model，但要保留“立即返回 ack”这一行为
+- 保留“立即返回 ack”这一行为
+- `job_id` 应稳定可用于后续 job status 跟踪
 
 ### 10.3 Content Summary
 

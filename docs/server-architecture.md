@@ -156,17 +156,18 @@ services:
 当前基线已经支持的最小形态是：
 
 - 从 mounted source 中挑选文件或漫画目录
+- 从 Web admin / future client 上传单个文件到 `staging/uploads`
 - 导入到一个目标 library
 - 按该 library 的 `import_policy` 执行 `copy / move / hardlink`
-- 记录 `manual_import` job
+- 记录 `manual_import` / `upload` job
 - 导入完成后触发目标 library 的扫描发布
 
 这还不是完整 intake pipeline：
 
-- 还没有 upload
-- 还没有 staging / quarantine
-- 还没有 fingerprint 冲突处理
-- 也还没有细粒度 stage/progress
+- upload 还只有 direct multipart + single-file baseline
+- staging 目前主要覆盖 `staging/uploads`，失败 upload 会转入 `quarantine/`
+- upload / manual import 已补 fingerprint conflict guard，books / papers scan 也会按 fingerprint 复用既有记录；manga series directory 也开始记录 fingerprint 并用于 duplicate / rename reconcile
+- scan / `upload` / `manual_import` / `metadata_refresh` 已补 coarse-grained stage / progress、source / target、quarantine path、failure code 和 retry baseline，但 processing 仍没有完整的细粒度 stage/progress
 
 ### 4.3 Import Policy
 
@@ -267,6 +268,12 @@ services:
 - 可重试入口
 - quarantine 目录或记录
 
+当前 baseline 已经包括：
+
+- failed `upload` / `manual_import` 在有 managed target 时会留下 quarantine path
+- `scan` / `upload` / `manual_import` / `metadata_refresh` 失败 job 都可以 retry
+- Workbench 有 dedicated quarantine browser，可看到隔离文件是否仍然存在、大小 / 文件数和 source / target / quarantine 路径
+
 ---
 
 ## 6. 内容标识与路径规则
@@ -336,7 +343,6 @@ services:
 
 - orphaned derived assets 清理策略
 - staging 过期文件回收
-- quarantine 管理
 - job 历史与摘要
 
 ---

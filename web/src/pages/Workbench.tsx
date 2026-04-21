@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ApiError, api } from '../api/client';
-import type { ImportPolicy, Job, Library, LibraryConflictErrorBody, LibraryDirectoryListing, LibrarySource, ScanMode, User } from '../api/client';
-import { JobList, LibrarySourceList } from '../components/runtime';
+import type { ImportPolicy, Job, Library, LibraryConflictErrorBody, LibraryDirectoryListing, LibrarySource, QuarantineEntry, ScanMode, User } from '../api/client';
+import { JobList, LibrarySourceList, QuarantineList } from '../components/runtime';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import { describeLibraryPathConflict, findLibraryPathConflict, findSourceRootForPath } from '../library-paths';
 import { useAuthStore } from '../store/auth';
@@ -32,6 +32,19 @@ function isSupportedImportCandidate(libraryType: Library['type'], path: string, 
   }
 }
 
+function uploadAcceptValue(libraryType?: Library['type']) {
+  switch (libraryType) {
+    case 'book':
+      return '.epub,.pdf,.mobi,.txt';
+    case 'paper':
+      return '.pdf';
+    case 'manga':
+      return '.zip,.cbz';
+    default:
+      return '';
+  }
+}
+
 function formatFileSize(size: number) {
   if (size < 1024) {
     return `${size} B`;
@@ -58,18 +71,27 @@ export default function Workbench() {
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [sources, setSources] = useState<LibrarySource[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [quarantineEntries, setQuarantineEntries] = useState<QuarantineEntry[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [directoryListing, setDirectoryListing] = useState<LibraryDirectoryListing | null>(null);
   const [selectedRoot, setSelectedRoot] = useState('');
   const [selectedPath, setSelectedPath] = useState('');
   const [selectedImportLibraryId, setSelectedImportLibraryId] = useState('');
+  const [selectedUploadLibraryId, setSelectedUploadLibraryId] = useState('');
   const [editingLibraryId, setEditingLibraryId] = useState<string | null>(null);
   const [importingPath, setImportingPath] = useState('');
+  const [selectedUploadFile, setSelectedUploadFile] = useState<File | null>(null);
+  const [uploadInputKey, setUploadInputKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [retryingJobId, setRetryingJobId] = useState('');
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
   const [importError, setImportError] = useState('');
   const [importMessage, setImportMessage] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [uploadMessage, setUploadMessage] = useState('');
+  const [jobMessage, setJobMessage] = useState('');
   const [form, setForm] = useState({
     ...defaultForm,
   });
@@ -83,6 +105,14 @@ export default function Workbench() {
     () => libraries.find((library) => library.id === selectedImportLibraryId) || null,
     [libraries, selectedImportLibraryId],
   );
+  const uploadEligibleLibraries = useMemo(
+    () => libraries.filter((library) => library.writable && library.import_policy !== 'reference'),
+    [libraries],
+  );
+  const selectedUploadLibrary = useMemo(
+    () => uploadEligibleLibraries.find((library) => library.id === selectedUploadLibraryId) || null,
+    [selectedUploadLibraryId, uploadEligibleLibraries],
+  );
   const pathConflict = useMemo(
     () => findLibraryPathConflict(selectedPath, libraries, editingLibraryId),
     [editingLibraryId, libraries, selectedPath],
@@ -92,18 +122,24 @@ export default function Workbench() {
   async function loadData() {
     setError('');
     try {
-      const [librariesResponse, sourcesResponse, jobsResponse, usersResponse] = await Promise.all([
+      const [librariesResponse, sourcesResponse, jobsResponse, quarantineResponse, usersResponse] = await Promise.all([
         api.getLibraries(),
         api.getLibrarySources(),
         api.getJobs(),
+        api.getQuarantineEntries(),
         api.getUsers(),
       ]);
       setLibraries(librariesResponse);
       setSources(sourcesResponse);
       setJobs(jobsResponse);
+      setQuarantineEntries(quarantineResponse);
       setUsers(usersResponse);
       if (!selectedImportLibraryId || !librariesResponse.some((library) => library.id === selectedImportLibraryId)) {
         setSelectedImportLibraryId(librariesResponse[0]?.id || '');
+      }
+      const uploadTargets = librariesResponse.filter((library) => library.writable && library.import_policy !== 'reference');
+      if (!selectedUploadLibraryId || !uploadTargets.some((library) => library.id === selectedUploadLibraryId)) {
+        setSelectedUploadLibraryId(uploadTargets[0]?.id || '');
       }
 
       const fallbackRoot = sourcesResponse[0]?.path || '';
@@ -266,6 +302,52 @@ export default function Workbench() {
     }
   }
 
+  async function handleUpload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedUploadLibrary) {
+      setUploadError('Select a writable library with copy, move, or hardlink import policy first');
+      return;
+    }
+    if (!selectedUploadFile) {
+      setUploadError('Pick a file to upload');
+      return;
+    }
+    if (!isSupportedImportCandidate(selectedUploadLibrary.type, selectedUploadFile.name, false)) {
+      setUploadError('Selected file does not match the target library type');
+      return;
+    }
+
+    setUploading(true);
+    setUploadError('');
+    setUploadMessage('');
+    try {
+      const ack = await api.uploadLibrary(selectedUploadLibrary.id, selectedUploadFile);
+      setUploadMessage(`Queued upload for ${selectedUploadFile.name} (${ack.job_id || ack.upload_id}).`);
+      setSelectedUploadFile(null);
+      setUploadInputKey((current) => current + 1);
+      await loadData();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to upload file');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleRetryJob(jobId: string, jobType: string) {
+    setRetryingJobId(jobId);
+    setJobMessage('');
+    setError('');
+    try {
+      const ack = await api.retryJob(jobId);
+      setJobMessage(`Queued retry for ${jobType} (${ack.job_id || 'job pending'}).`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to retry job');
+    } finally {
+      setRetryingJobId('');
+    }
+  }
+
   if (user?.role !== 'admin') {
     return (
       <div className="page-stack">
@@ -302,6 +384,7 @@ export default function Workbench() {
         <div className="stat-card"><p className="stat-label">Mounted roots</p><p className="stat-value">{sources.length}</p><p className="stat-meta">Container-visible roots configured at runtime</p></div>
         <div className="stat-card"><p className="stat-label">Libraries</p><p className="stat-value">{libraries.length}</p><p className="stat-meta">Registered content libraries</p></div>
         <div className="stat-card"><p className="stat-label">Jobs</p><p className="stat-value">{jobs.length}</p><p className="stat-meta">Tracked background tasks</p></div>
+        <div className="stat-card"><p className="stat-label">Quarantine</p><p className="stat-value">{quarantineEntries.filter((entry) => entry.exists).length}</p><p className="stat-meta">Entries still present under the runtime quarantine root</p></div>
         <div className="stat-card"><p className="stat-label">Users</p><p className="stat-value">{users.length}</p><p className="stat-meta">Accounts on this instance</p></div>
       </div>
 
@@ -464,7 +547,7 @@ export default function Workbench() {
 
       <Panel
         title="Manual import"
-        subtitle="Pick a writable library, then import a file or chapter directory from the current mounted path. This is the first intake baseline before upload/staging lands."
+        subtitle="Pick a writable library, then import a file or manga series directory from the current mounted path. Use this when the source already exists on the server."
       >
         {libraries.length === 0 ? (
           <EmptyState title="No libraries available" description="Register a target library before importing content." />
@@ -559,6 +642,75 @@ export default function Workbench() {
         )}
       </Panel>
 
+      <Panel
+        title="Upload"
+        subtitle="Upload a single file into staging, then publish it into a writable target library through the shared job flow."
+      >
+        {uploadEligibleLibraries.length === 0 ? (
+          <EmptyState
+            title="No upload targets yet"
+            description="Create a writable library with copy, move, or hardlink import policy before using upload."
+          />
+        ) : (
+          <form className="form-grid" onSubmit={handleUpload}>
+            <label className="field field-full">
+              <span className="field-label">Upload target library</span>
+              <select
+                className="select-input"
+                value={selectedUploadLibraryId}
+                onChange={(event) => {
+                  setSelectedUploadLibraryId(event.target.value);
+                  setUploadError('');
+                  setUploadMessage('');
+                }}
+              >
+                {uploadEligibleLibraries.map((library) => (
+                  <option key={library.id} value={library.id}>
+                    {library.name} · {library.type} · {library.import_policy}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {selectedUploadLibrary ? (
+              <div className="field field-full">
+                <span className="field-label">Current upload target</span>
+                <p className="muted-copy">
+                  {selectedUploadLibrary.path} · {selectedUploadLibrary.import_policy} · accepts {uploadAcceptValue(selectedUploadLibrary.type)}
+                </p>
+              </div>
+            ) : null}
+
+            <label className="field field-full">
+              <span className="field-label">Upload file</span>
+              <input
+                key={uploadInputKey}
+                className="text-input"
+                type="file"
+                accept={uploadAcceptValue(selectedUploadLibrary?.type)}
+                onChange={(event) => {
+                  setSelectedUploadFile(event.target.files?.[0] || null);
+                  setUploadError('');
+                  setUploadMessage('');
+                }}
+              />
+            </label>
+
+            {selectedUploadFile ? (
+              <p className="muted-copy">
+                Ready to stage {selectedUploadFile.name} ({formatFileSize(selectedUploadFile.size)}).
+              </p>
+            ) : null}
+
+            <button type="submit" className="button button-primary" disabled={uploading || !selectedUploadLibrary}>
+              {uploading ? 'Uploading…' : 'Upload file'}
+            </button>
+            {uploadMessage ? <p className="muted-copy">{uploadMessage}</p> : null}
+            {uploadError ? <p className="form-error">{uploadError}</p> : null}
+          </form>
+        )}
+      </Panel>
+
       <div className="two-column-grid two-column-grid-wide">
         <Panel title="Libraries" subtitle="The rebuilt admin baseline now covers registration, scan, and manual import targets.">
           {libraries.length === 0 ? (
@@ -597,9 +749,26 @@ export default function Workbench() {
             jobs={jobs}
             emptyTitle="No jobs yet"
             emptyDescription="Scan a library to create the first tracked job."
+            onRetry={(job) => {
+              void handleRetryJob(job.id, job.type);
+            }}
+            retryingJobId={retryingJobId}
           />
+          {jobMessage ? <p className="muted-copy">{jobMessage}</p> : null}
         </Panel>
       </div>
+
+      <Panel title="Quarantine" subtitle="Failed ingest inputs should stay inspectable even after they leave staging or the target library.">
+        <QuarantineList
+          entries={quarantineEntries}
+          emptyTitle="No quarantined inputs"
+          emptyDescription="Failed uploads or imports that need isolation will show up here."
+          onRetry={(entry) => {
+            void handleRetryJob(entry.job_id, entry.job_type);
+          }}
+          retryingJobId={retryingJobId}
+        />
+      </Panel>
 
       <Panel title="Users" subtitle="User management actions will be rebuilt later; this baseline keeps account visibility in the workbench.">
         {users.length === 0 ? (

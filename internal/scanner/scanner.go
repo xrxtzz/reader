@@ -3,9 +3,7 @@ package scanner
 import (
 	"archive/zip"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,6 +20,7 @@ import (
 	"github.com/xrxtzz/reader/internal/metadata"
 	"github.com/xrxtzz/reader/internal/model"
 	"github.com/xrxtzz/reader/internal/search"
+	"github.com/xrxtzz/reader/internal/storage"
 )
 
 var (
@@ -103,7 +102,7 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 		}
 		seenPaths[path] = struct{}{}
 
-		hash, err := fileHash(path)
+		hash, err := storage.FileHash(path)
 		if err != nil {
 			s.log.Warn("hash failed", "path", path, "error", err)
 			hash = ""
@@ -127,6 +126,22 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 		}
 		if err != nil && err != sql.ErrNoRows {
 			return nil
+		}
+
+		if hash != "" {
+			matchedID, matchedPath, err := s.findBookByFingerprint(lib.ID, path, info.Size(), hash)
+			if err == nil && matchedID != "" {
+				if pathExists(matchedPath) {
+					s.log.Info("skipping duplicate book fingerprint", "library", lib.Name, "path", path, "existing_path", matchedPath)
+					return nil
+				}
+
+				_, _ = s.db.Exec(
+					"UPDATE books SET file_path = ?, format = ?, file_size = ?, file_hash = ?, updated_at = ? WHERE id = ?",
+					path, format, info.Size(), hash, db.Now(), matchedID,
+				)
+				return nil
+			}
 		}
 
 		title := strings.TrimSuffix(filepath.Base(path), ext)
@@ -229,29 +244,67 @@ func (s *Scanner) scanManga(lib model.Library) error {
 		seriesPath := filepath.Join(lib.Path, entry.Name())
 		seriesName := entry.Name()
 		isNew := false
+		seriesFingerprint, err := storage.DirectoryFingerprint(seriesPath)
+		if err != nil {
+			s.log.Warn("fingerprint manga series failed", "path", seriesPath, "error", err)
+			seriesFingerprint = storage.DirectoryFingerprintInfo{}
+		}
 
 		var seriesID string
-		err := s.db.QueryRow("SELECT id FROM manga_series WHERE library_id = ? AND title = ?", lib.ID, seriesName).Scan(&seriesID)
-		if err == sql.ErrNoRows {
-			seriesID = uuid.New().String()
-			mangaNow := db.Now()
-			_, err = s.db.Exec(
-				"INSERT INTO manga_series (id, library_id, title, added_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-				seriesID, lib.ID, seriesName, mangaNow, mangaNow,
-			)
-			if err != nil {
-				s.log.Warn("insert manga series failed", "title", seriesName, "error", err)
-				continue
+		var existingSize int64
+		var existingHash string
+		err = s.db.QueryRow(
+			"SELECT id, COALESCE(file_size, 0), COALESCE(file_hash, '') FROM manga_series WHERE library_id = ? AND COALESCE(source_path, '') = ?",
+			lib.ID,
+			seriesPath,
+		).Scan(&seriesID, &existingSize, &existingHash)
+		if err == nil {
+			if existingSize != seriesFingerprint.TotalSize || existingHash != seriesFingerprint.Hash {
+				_, _ = s.db.Exec(
+					"UPDATE manga_series SET title = ?, file_size = ?, file_hash = ?, updated_at = ? WHERE id = ?",
+					seriesName, seriesFingerprint.TotalSize, seriesFingerprint.Hash, db.Now(), seriesID,
+				)
+				s.reindexMangaSeries(seriesID, seriesName)
 			}
-			seriesCount++
-			isNew = true
+		} else if err == sql.ErrNoRows {
+			if seriesFingerprint.Hash != "" {
+				matchedID, matchedPath, err := s.findMangaSeriesByFingerprint(lib.ID, seriesPath, seriesFingerprint.TotalSize, seriesFingerprint.Hash)
+				if err == nil && matchedID != "" {
+					if pathExists(matchedPath) {
+						s.log.Info("skipping duplicate manga series fingerprint", "library", lib.Name, "path", seriesPath, "existing_path", matchedPath)
+						continue
+					}
 
-			if s.search != nil {
-				s.search.IndexDoc(search.SearchDoc{
-					ID:    seriesID,
-					Type:  search.DocTypeManga,
-					Title: seriesName,
-				})
+					_, _ = s.db.Exec(
+						"UPDATE manga_series SET title = ?, source_path = ?, file_size = ?, file_hash = ?, updated_at = ? WHERE id = ?",
+						seriesName, seriesPath, seriesFingerprint.TotalSize, seriesFingerprint.Hash, db.Now(), matchedID,
+					)
+					seriesID = matchedID
+					s.reindexMangaSeries(seriesID, seriesName)
+				}
+			}
+
+			if seriesID == "" {
+				seriesID = uuid.New().String()
+				mangaNow := db.Now()
+				_, err = s.db.Exec(
+					"INSERT INTO manga_series (id, library_id, title, source_path, file_size, file_hash, added_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+					seriesID, lib.ID, seriesName, seriesPath, seriesFingerprint.TotalSize, seriesFingerprint.Hash, mangaNow, mangaNow,
+				)
+				if err != nil {
+					s.log.Warn("insert manga series failed", "title", seriesName, "error", err)
+					continue
+				}
+				seriesCount++
+				isNew = true
+
+				if s.search != nil {
+					s.search.IndexDoc(search.SearchDoc{
+						ID:    seriesID,
+						Type:  search.DocTypeManga,
+						Title: seriesName,
+					})
+				}
 			}
 		} else if err != nil {
 			continue
@@ -292,19 +345,26 @@ func (s *Scanner) scanManga(lib model.Library) error {
 			if info, err := ce.Info(); err == nil {
 				fileSize = info.Size()
 			}
+			fileHash := ""
+			if sourceType == "zip" {
+				if hash, err := storage.FileHash(chapterPath); err == nil {
+					fileHash = hash
+				}
+			}
 
 			var existingID string
 			var existingPages int
 			var existingSize int64
+			var existingHash string
 			err = s.db.QueryRow(
-				"SELECT id, COALESCE(page_count, 0), COALESCE(file_size, 0) FROM manga_chapters WHERE source_path = ?",
+				"SELECT id, COALESCE(page_count, 0), COALESCE(file_size, 0), COALESCE(file_hash, '') FROM manga_chapters WHERE source_path = ?",
 				chapterPath,
-			).Scan(&existingID, &existingPages, &existingSize)
+			).Scan(&existingID, &existingPages, &existingSize, &existingHash)
 			if err == nil {
-				if existingPages != pageCount || existingSize != fileSize {
+				if existingPages != pageCount || existingSize != fileSize || existingHash != fileHash {
 					_, _ = s.db.Exec(
-						"UPDATE manga_chapters SET title = ?, chapter_number = ?, page_count = ?, file_size = ?, sort_order = ? WHERE id = ?",
-						ce.Name(), chapterNum, pageCount, fileSize, int(chapterNum*1000), existingID,
+						"UPDATE manga_chapters SET title = ?, chapter_number = ?, page_count = ?, file_size = ?, file_hash = ?, sort_order = ? WHERE id = ?",
+						ce.Name(), chapterNum, pageCount, fileSize, fileHash, int(chapterNum*1000), existingID,
 					)
 				}
 				continue
@@ -315,8 +375,8 @@ func (s *Scanner) scanManga(lib model.Library) error {
 
 			chapterID := uuid.New().String()
 			_, err := s.db.Exec(
-				"INSERT INTO manga_chapters (id, series_id, title, chapter_number, source_type, source_path, page_count, file_size, sort_order, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-				chapterID, seriesID, ce.Name(), chapterNum, sourceType, chapterPath, pageCount, fileSize, int(chapterNum*1000), db.Now(),
+				"INSERT INTO manga_chapters (id, series_id, title, chapter_number, source_type, source_path, page_count, file_size, file_hash, sort_order, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				chapterID, seriesID, ce.Name(), chapterNum, sourceType, chapterPath, pageCount, fileSize, fileHash, int(chapterNum*1000), db.Now(),
 			)
 			if err != nil {
 				s.log.Warn("insert manga chapter failed", "path", chapterPath, "error", err)
@@ -386,7 +446,7 @@ func (s *Scanner) scanPapers(lib model.Library) error {
 		}
 		seenPaths[path] = struct{}{}
 
-		hash, err := fileHash(path)
+		hash, err := storage.FileHash(path)
 		if err != nil {
 			hash = ""
 		}
@@ -409,6 +469,22 @@ func (s *Scanner) scanPapers(lib model.Library) error {
 		}
 		if err != nil && err != sql.ErrNoRows {
 			return nil
+		}
+
+		if hash != "" {
+			matchedID, matchedPath, err := s.findPaperByFingerprint(lib.ID, path, info.Size(), hash)
+			if err == nil && matchedID != "" {
+				if pathExists(matchedPath) {
+					s.log.Info("skipping duplicate paper fingerprint", "library", lib.Name, "path", path, "existing_path", matchedPath)
+					return nil
+				}
+
+				_, _ = s.db.Exec(
+					"UPDATE papers SET file_path = ?, file_size = ?, file_hash = ?, updated_at = ? WHERE id = ?",
+					path, info.Size(), hash, db.Now(), matchedID,
+				)
+				return nil
+			}
 		}
 
 		title := strings.TrimSuffix(filepath.Base(path), ext)
@@ -687,18 +763,83 @@ func extractFirstZipImage(zipPath, seriesID string) string {
 	return ""
 }
 
-func fileHash(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
+func (s *Scanner) reindexMangaSeries(seriesID, title string) {
+	if s.search == nil {
+		return
 	}
-	defer f.Close()
+	s.search.IndexDoc(search.SearchDoc{
+		ID:    seriesID,
+		Type:  search.DocTypeManga,
+		Title: title,
+	})
+}
 
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+func (s *Scanner) findMangaSeriesByFingerprint(libraryID, currentPath string, size int64, hash string) (string, string, error) {
+	var id string
+	var sourcePath string
+	err := s.db.QueryRow(
+		`SELECT id, COALESCE(source_path, '')
+		 FROM manga_series
+		 WHERE library_id = ? AND COALESCE(file_hash, '') = ? AND COALESCE(file_size, 0) = ? AND COALESCE(source_path, '') != ?
+		 ORDER BY updated_at DESC
+		 LIMIT 1`,
+		libraryID,
+		hash,
+		size,
+		currentPath,
+	).Scan(&id, &sourcePath)
+	if err == sql.ErrNoRows {
+		return "", "", nil
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return id, sourcePath, err
+}
+
+func (s *Scanner) findBookByFingerprint(libraryID, currentPath string, size int64, hash string) (string, string, error) {
+	var id string
+	var filePath string
+	err := s.db.QueryRow(
+		`SELECT id, file_path
+		 FROM books
+		 WHERE library_id = ? AND COALESCE(file_hash, '') = ? AND COALESCE(file_size, 0) = ? AND file_path != ?
+		 ORDER BY updated_at DESC
+		 LIMIT 1`,
+		libraryID,
+		hash,
+		size,
+		currentPath,
+	).Scan(&id, &filePath)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	return id, filePath, err
+}
+
+func (s *Scanner) findPaperByFingerprint(libraryID, currentPath string, size int64, hash string) (string, string, error) {
+	var id string
+	var filePath string
+	err := s.db.QueryRow(
+		`SELECT id, file_path
+		 FROM papers
+		 WHERE library_id = ? AND COALESCE(file_hash, '') = ? AND COALESCE(file_size, 0) = ? AND file_path != ?
+		 ORDER BY updated_at DESC
+		 LIMIT 1`,
+		libraryID,
+		hash,
+		size,
+		currentPath,
+	).Scan(&id, &filePath)
+	if err == sql.ErrNoRows {
+		return "", "", nil
+	}
+	return id, filePath, err
+}
+
+func pathExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func extractNumber(name string) float64 {

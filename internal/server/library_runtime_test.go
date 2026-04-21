@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -588,6 +591,383 @@ func TestImportLibraryRejectsSourceManagedByAnotherLibrary(t *testing.T) {
 	}
 }
 
+func TestUploadLibraryStagesPublishesAndCleansUp(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+	sc := scanner.New(database, slog.New(slog.NewTextHandler(ioDiscard{}, nil)), nil)
+	srv.SetScanCallback(sc.ScanLibrary)
+
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	resp := performMultipartRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/upload", "file", "uploaded.epub", []byte("epub-data"))
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var ack struct {
+		Status     string `json:"status"`
+		JobID      string `json:"job_id"`
+		ResourceID string `json:"resource_id"`
+		UploadID   string `json:"upload_id"`
+	}
+	decodeJSONResponse(t, resp, &ack)
+	if ack.Status != "queued" || ack.JobID == "" || ack.ResourceID != created.ID || ack.UploadID == "" {
+		t.Fatalf("unexpected upload ack: %+v", ack)
+	}
+
+	waitForJobStatus(t, database, ack.JobID, model.JobStatusSucceeded)
+
+	importedPath := filepath.Join(libraryDir, "uploaded.epub")
+	if _, err := os.Stat(importedPath); err != nil {
+		t.Fatalf("expected uploaded file at %q: %v", importedPath, err)
+	}
+
+	var filePath, title string
+	if err := database.QueryRow("SELECT file_path, title FROM books WHERE library_id = ?", created.ID).Scan(&filePath, &title); err != nil {
+		t.Fatalf("query uploaded book: %v", err)
+	}
+	if filePath != importedPath || title != "uploaded" {
+		t.Fatalf("unexpected uploaded record: file_path=%q title=%q", filePath, title)
+	}
+
+	var jobType, message, sourcePath string
+	if err := database.QueryRow("SELECT type, COALESCE(message, ''), COALESCE(source_path, '') FROM jobs WHERE id = ?", ack.JobID).Scan(&jobType, &message, &sourcePath); err != nil {
+		t.Fatalf("query upload job: %v", err)
+	}
+	if jobType != string(model.JobTypeUpload) || message != "Uploaded uploaded.epub" {
+		t.Fatalf("unexpected upload job state: type=%q message=%q", jobType, message)
+	}
+	if sourcePath == "" {
+		t.Fatal("expected upload job to keep staged source path")
+	}
+
+	stagedPath := filepath.Join(srv.uploadStagingRoot(), created.ID, ack.UploadID, "uploaded.epub")
+	if _, err := os.Stat(stagedPath); !os.IsNotExist(err) {
+		t.Fatalf("expected staged upload to be cleaned up, got %v", err)
+	}
+}
+
+func TestUploadLibraryRejectsUnsupportedFileTypes(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "papers")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, func(model.Library) error { return nil })
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Papers",
+		"type":          "paper",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	resp := performMultipartRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/upload", "file", "notes.txt", []byte("plain-text"))
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", resp.Code, resp.Body.String())
+	}
+	if !bytes.Contains(resp.Body.Bytes(), []byte("unsupported paper import source")) {
+		t.Fatalf("unexpected response body: %s", resp.Body.String())
+	}
+
+	entries, err := os.ReadDir(filepath.Join(srv.uploadStagingRoot(), created.ID))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatalf("read upload staging directory: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected rejected upload to cleanup staging, got %d entries", len(entries))
+	}
+}
+
+func TestUploadLibraryFingerprintConflictQuarantinesDuplicate(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	existingPath := filepath.Join(libraryDir, "existing.epub")
+	if err := os.WriteFile(existingPath, []byte("same-bytes"), 0o644); err != nil {
+		t.Fatalf("write existing file: %v", err)
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+	sc := scanner.New(database, slog.New(slog.NewTextHandler(ioDiscard{}, nil)), nil)
+	srv.SetScanCallback(sc.ScanLibrary)
+
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+	library, err := srv.getLibraryByID(created.ID)
+	if err != nil {
+		t.Fatalf("get library: %v", err)
+	}
+	if err := sc.ScanLibrary(library); err != nil {
+		t.Fatalf("initial scan: %v", err)
+	}
+
+	resp := performMultipartRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/upload", "file", "duplicate.epub", []byte("same-bytes"))
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var ack uploadLibraryResponse
+	decodeJSONResponse(t, resp, &ack)
+	job := waitForJobFailure(t, database, ack.JobID)
+	if job.ErrorCode != "fingerprint_conflict" || job.QuarantinePath == "" {
+		t.Fatalf("expected fingerprint conflict with quarantine path, got %+v", job)
+	}
+	if _, err := os.Stat(job.QuarantinePath); err != nil {
+		t.Fatalf("expected quarantined upload at %q: %v", job.QuarantinePath, err)
+	}
+
+	var books int
+	if err := database.QueryRow("SELECT COUNT(*) FROM books WHERE library_id = ?", created.ID).Scan(&books); err != nil {
+		t.Fatalf("count books: %v", err)
+	}
+	if books != 1 {
+		t.Fatalf("expected duplicate upload to avoid extra catalog rows, got %d", books)
+	}
+	if _, err := os.Stat(existingPath); err != nil {
+		t.Fatalf("expected existing library content to remain: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(libraryDir, "duplicate.epub")); !os.IsNotExist(err) {
+		t.Fatalf("expected duplicate target to stay out of library, got %v", err)
+	}
+}
+
+func TestImportLibraryDirectoryFingerprintConflictRejectsDuplicateMangaSeries(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "manga-library")
+	dropDir := filepath.Join(root, "drop")
+	for _, dir := range []string{libraryDir, dropDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+
+	sourceA := filepath.Join(dropDir, "Series Alpha")
+	sourceB := filepath.Join(dropDir, "Series Clone")
+	for _, path := range []string{filepath.Join(sourceA, "001"), filepath.Join(sourceB, "001")} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatalf("mkdir chapter dir %q: %v", path, err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "001.jpg"), []byte("same-page"), 0o644); err != nil {
+			t.Fatalf("write page for %q: %v", path, err)
+		}
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+	sc := scanner.New(database, slog.New(slog.NewTextHandler(ioDiscard{}, nil)), nil)
+	srv.SetScanCallback(sc.ScanLibrary)
+
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Manga",
+		"type":          "manga",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	firstResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/import", map[string]any{
+		"source_path": sourceA,
+	})
+	if firstResp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", firstResp.Code, firstResp.Body.String())
+	}
+
+	var firstAck jobAcceptedResponse
+	decodeJSONResponse(t, firstResp, &firstAck)
+	waitForJobStatus(t, database, firstAck.JobID, model.JobStatusSucceeded)
+
+	secondResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/import", map[string]any{
+		"source_path": sourceB,
+	})
+	if secondResp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", secondResp.Code, secondResp.Body.String())
+	}
+
+	var secondAck jobAcceptedResponse
+	decodeJSONResponse(t, secondResp, &secondAck)
+	failedJob := waitForJobFailure(t, database, secondAck.JobID)
+	if failedJob.ErrorCode != "fingerprint_conflict" {
+		t.Fatalf("expected fingerprint conflict, got %+v", failedJob)
+	}
+	if !strings.Contains(failedJob.Message, "manga series") {
+		t.Fatalf("expected manga series conflict message, got %q", failedJob.Message)
+	}
+
+	var seriesCount int
+	if err := database.QueryRow("SELECT COUNT(*) FROM manga_series WHERE library_id = ?", created.ID).Scan(&seriesCount); err != nil {
+		t.Fatalf("count manga series: %v", err)
+	}
+	if seriesCount != 1 {
+		t.Fatalf("expected duplicate manga import to keep one series, got %d", seriesCount)
+	}
+}
+
+func TestRetryUploadJobReusesQuarantinedSource(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	shouldFailScan := true
+	srv, database, token := newLibraryTestServer(t, []string{root}, func(model.Library) error {
+		if shouldFailScan {
+			return fmt.Errorf("scan boom")
+		}
+		return nil
+	})
+
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	resp := performMultipartRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/upload", "file", "retry.epub", []byte("retry-bytes"))
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var ack uploadLibraryResponse
+	decodeJSONResponse(t, resp, &ack)
+	failedJob := waitForJobFailure(t, database, ack.JobID)
+	if failedJob.ErrorCode != "upload_scan_failed" || failedJob.QuarantinePath == "" {
+		t.Fatalf("expected upload scan failure with quarantine path, got %+v", failedJob)
+	}
+
+	shouldFailScan = false
+	retryResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/jobs/"+failedJob.ID+"/retry", nil)
+	if retryResp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", retryResp.Code, retryResp.Body.String())
+	}
+
+	var retryAck jobAcceptedResponse
+	decodeJSONResponse(t, retryResp, &retryAck)
+	waitForJobStatus(t, database, retryAck.JobID, model.JobStatusSucceeded)
+
+	importedPath := filepath.Join(libraryDir, "retry.epub")
+	if _, err := os.Stat(importedPath); err != nil {
+		t.Fatalf("expected retried upload to publish %q: %v", importedPath, err)
+	}
+	if _, err := os.Stat(failedJob.QuarantinePath); !os.IsNotExist(err) {
+		t.Fatalf("expected quarantined source to be consumed on retry, got %v", err)
+	}
+
+	var attempt int
+	var retryOf string
+	if err := database.QueryRow("SELECT attempt, COALESCE(retry_of_job_id, '') FROM jobs WHERE id = ?", retryAck.JobID).Scan(&attempt, &retryOf); err != nil {
+		t.Fatalf("query retried upload job: %v", err)
+	}
+	if attempt != 2 || retryOf != failedJob.ID {
+		t.Fatalf("unexpected retried upload metadata: attempt=%d retry_of=%q", attempt, retryOf)
+	}
+}
+
+func TestRetryManualImportJobReusesQuarantinedTarget(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	dropDir := filepath.Join(root, "drop")
+	for _, dir := range []string{libraryDir, dropDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+
+	sourcePath := filepath.Join(dropDir, "retry.epub")
+	if err := os.WriteFile(sourcePath, []byte("retry-bytes"), 0o644); err != nil {
+		t.Fatalf("write source file: %v", err)
+	}
+
+	shouldFailScan := true
+	srv, database, token := newLibraryTestServer(t, []string{root}, func(model.Library) error {
+		if shouldFailScan {
+			return fmt.Errorf("scan boom")
+		}
+		return nil
+	})
+
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/import", map[string]any{
+		"source_path": sourcePath,
+	})
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var ack jobAcceptedResponse
+	decodeJSONResponse(t, resp, &ack)
+	failedJob := waitForJobFailure(t, database, ack.JobID)
+	if failedJob.ErrorCode != "import_scan_failed" || failedJob.QuarantinePath == "" || !failedJob.Retryable {
+		t.Fatalf("expected retryable import scan failure with quarantine path, got %+v", failedJob)
+	}
+
+	importedPath := filepath.Join(libraryDir, "retry.epub")
+	if _, err := os.Stat(importedPath); !os.IsNotExist(err) {
+		t.Fatalf("expected failed import target to be quarantined, got %v", err)
+	}
+	if _, err := os.Stat(failedJob.QuarantinePath); err != nil {
+		t.Fatalf("expected quarantined import target at %q: %v", failedJob.QuarantinePath, err)
+	}
+	if _, err := os.Stat(sourcePath); err != nil {
+		t.Fatalf("expected original import source to remain readable: %v", err)
+	}
+
+	shouldFailScan = false
+	retryResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/jobs/"+failedJob.ID+"/retry", nil)
+	if retryResp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", retryResp.Code, retryResp.Body.String())
+	}
+
+	var retryAck jobAcceptedResponse
+	decodeJSONResponse(t, retryResp, &retryAck)
+	waitForJobStatus(t, database, retryAck.JobID, model.JobStatusSucceeded)
+
+	if _, err := os.Stat(importedPath); err != nil {
+		t.Fatalf("expected retried import to publish %q: %v", importedPath, err)
+	}
+	if _, err := os.Stat(failedJob.QuarantinePath); !os.IsNotExist(err) {
+		t.Fatalf("expected quarantined import target to be consumed on retry, got %v", err)
+	}
+
+	var attempt int
+	var retryOf string
+	if err := database.QueryRow("SELECT attempt, COALESCE(retry_of_job_id, '') FROM jobs WHERE id = ?", retryAck.JobID).Scan(&attempt, &retryOf); err != nil {
+		t.Fatalf("query retried import job: %v", err)
+	}
+	if attempt != 2 || retryOf != failedJob.ID {
+		t.Fatalf("unexpected retried import metadata: attempt=%d retry_of=%q", attempt, retryOf)
+	}
+}
+
 func newLibraryTestServer(t *testing.T, mediaRoots []string, scanFn func(model.Library) error) (*Server, *sql.DB, string) {
 	t.Helper()
 
@@ -613,6 +993,7 @@ func newLibraryTestServer(t *testing.T, mediaRoots []string, scanFn func(model.L
 	}
 
 	srv := New(database, authService, nil, nil)
+	srv.SetRuntimeRoot(t.TempDir())
 	srv.SetAllowedMediaRoots(mediaRoots)
 	if scanFn != nil {
 		srv.SetScanCallback(scanFn)
@@ -643,6 +1024,93 @@ func performJSONRequest(t *testing.T, handler http.Handler, token, method, path 
 	resp := httptest.NewRecorder()
 	handler.ServeHTTP(resp, req)
 	return resp
+}
+
+func performMultipartRequest(t *testing.T, handler http.Handler, token, method, path, fieldName, filename string, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+
+	var payload bytes.Buffer
+	writer := multipart.NewWriter(&payload)
+	part, err := writer.CreateFormFile(fieldName, filename)
+	if err != nil {
+		t.Fatalf("create multipart form file: %v", err)
+	}
+	if _, err := part.Write(body); err != nil {
+		t.Fatalf("write multipart payload: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+
+	req := httptest.NewRequest(method, path, &payload)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, req)
+	return resp
+}
+
+func waitForJobFailure(t *testing.T, database *sql.DB, jobID string) model.Job {
+	t.Helper()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var job model.Job
+		err := database.QueryRow(
+			`SELECT
+				id,
+				type,
+				status,
+				COALESCE(stage, ''),
+				COALESCE(progress, 0),
+				COALESCE(resource_id, ''),
+				COALESCE(library_id, ''),
+				COALESCE(source_type, ''),
+				COALESCE(source_path, ''),
+				COALESCE(target_path, ''),
+				COALESCE(quarantine_path, ''),
+				COALESCE(message, ''),
+				COALESCE(error_code, ''),
+				COALESCE(retryable, 0),
+				COALESCE(attempt, 1),
+				COALESCE(retry_of_job_id, ''),
+				created_at,
+				updated_at
+			FROM jobs
+			WHERE id = ?`,
+			jobID,
+		).Scan(
+			&job.ID,
+			&job.Type,
+			&job.Status,
+			&job.Stage,
+			&job.Progress,
+			&job.ResourceID,
+			&job.LibraryID,
+			&job.SourceType,
+			&job.SourcePath,
+			&job.TargetPath,
+			&job.QuarantinePath,
+			&job.Message,
+			&job.ErrorCode,
+			&job.Retryable,
+			&job.Attempt,
+			&job.RetryOfJobID,
+			&job.CreatedAt,
+			&job.UpdatedAt,
+		)
+		if err != nil {
+			t.Fatalf("query failed job %q: %v", jobID, err)
+		}
+		if job.Status == model.JobStatusFailed {
+			return job
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for job %q to fail, last status=%q", jobID, job.Status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func decodeJSONResponse(t *testing.T, resp *httptest.ResponseRecorder, dst any) {
