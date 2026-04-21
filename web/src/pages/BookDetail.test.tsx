@@ -151,7 +151,7 @@ describe('BookDetail metadata refresh', () => {
     ['epub', 'Read EPUB'],
     ['pdf', 'Read PDF'],
     ['txt', 'Read TXT'],
-  ] as const)('routes %s books into the shared reader flow', async (format, expectedLabel) => {
+  ] as const)('routes %s books into the dedicated reader flow', async (format, expectedLabel) => {
     vi.spyOn(api, 'getBook').mockResolvedValue({
       ...baseBook,
       format,
@@ -170,16 +170,8 @@ describe('BookDetail metadata refresh', () => {
     const readLinks = screen.getAllByRole('link', { name: expectedLabel });
     expect(readLinks.length).toBeGreaterThan(0);
     expect(readLinks[0]).toHaveAttribute('href', '/books/book-1/read');
-    if (format === 'epub') {
-      expect(screen.getByRole('heading', { name: 'Shared reader route' })).toBeInTheDocument();
-      expect(
-        screen.getByText('Open EPUB, PDF, or TXT in the dedicated reader route to continue reading and keep resume state aligned across formats.'),
-      ).toBeInTheDocument();
-    } else {
-      expect(
-        screen.getByText('Supported books open through the shared reader route, and PDF or TXT files can still be previewed inline.'),
-      ).toBeInTheDocument();
-    }
+    expect(screen.getByText('Dedicated reader available')).toBeInTheDocument();
+    expect(screen.getByText('Detail and reading are now decoupled')).toBeInTheDocument();
   });
 
   it.each([
@@ -227,7 +219,7 @@ describe('BookDetail metadata refresh', () => {
     renderBookDetail();
 
     expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
-    expect(await screen.findByText(expectedProgress)).toBeInTheDocument();
+    expect((await screen.findAllByText(expectedProgress)).length).toBeGreaterThan(0);
     const continueLinks = screen.getAllByRole('link', { name: 'Continue reading' });
     expect(continueLinks.length).toBeGreaterThan(0);
     expect(continueLinks[0]).toHaveAttribute('href', '/books/book-1/read');

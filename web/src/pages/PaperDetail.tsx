@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { api, authUrl } from '../api/client';
+import { Link, useParams } from 'react-router-dom';
+import { api, authUrl, paperReadPath } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
 import type { Paper, PaperCitation } from '../api/client';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
@@ -73,9 +73,9 @@ export default function PaperDetail() {
         description={paper.authors?.map((author) => author.name).join(', ') || 'Unknown authors'}
         actions={
           <div className="inline-actions">
-            <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
-              Open PDF
-            </a>
+            <Link className="button button-primary" to={paperReadPath(paperId)}>
+              Read paper
+            </Link>
             <a className="button button-secondary" href={fileUrl}>
               Download PDF
             </a>
@@ -84,7 +84,7 @@ export default function PaperDetail() {
       />
 
       <div className="detail-grid">
-        <Panel title="Summary" subtitle="Paper detail now gets a stable template instead of jumping straight into the old dedicated reader route.">
+        <Panel title="Summary" subtitle="Paper detail stays focused on the record itself. The reading experience now lives on a separate route.">
           <div className="detail-copy standalone-copy">
             <div className="context-pill-row">
               {paper.year ? <StatusBadge tone="neutral">{paper.year}</StatusBadge> : null}
@@ -95,13 +95,29 @@ export default function PaperDetail() {
               <div><dt>DOI</dt><dd>{paper.doi ? <a href={`https://doi.org/${paper.doi}`} target="_blank" rel="noreferrer">{paper.doi}</a> : 'Not set'}</dd></div>
               <div><dt>arXiv</dt><dd>{paper.arxiv_id || 'Not set'}</dd></div>
               <div><dt>Citations</dt><dd>{citations.length}</dd></div>
-              <div><dt>Preview</dt><dd><a href={streamUrl} target="_blank" rel="noreferrer">Open stream</a></dd></div>
             </dl>
           </div>
         </Panel>
 
-        <Panel title="Inline preview" subtitle="PDF reading remains available through the browser-native viewer while the richer reader shell is redesigned.">
-          <iframe className="document-frame" src={streamUrl} title={paper.title} />
+        <Panel title="Access" subtitle="Reading, downloading, and raw file access stay available without collapsing detail into a browser PDF preview.">
+          <div className="detail-copy standalone-copy">
+            <div className="context-grid">
+              <Link className="button button-primary" to={paperReadPath(paperId)}>
+                Open dedicated reader
+              </Link>
+              <a className="button button-secondary" href={fileUrl}>
+                Download PDF
+              </a>
+              <a className="button button-secondary" href={streamUrl} target="_blank" rel="noreferrer">
+                Open original
+              </a>
+            </div>
+            <dl className="detail-list">
+              <div><dt>Reader route</dt><dd>Dedicated PDF reader</dd></div>
+              <div><dt>Mode</dt><dd>Pagination and progress are controlled by the app, not the browser viewer.</dd></div>
+              <div><dt>Research link</dt><dd>{paper.doi ? <a href={`https://doi.org/${paper.doi}`} target="_blank" rel="noreferrer">Open DOI</a> : 'No DOI available'}</dd></div>
+            </dl>
+          </div>
         </Panel>
       </div>
 

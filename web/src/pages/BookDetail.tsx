@@ -107,12 +107,8 @@ export default function BookDetail() {
   const streamUrl = authUrl(`/api/v1/books/${bookId}/stream`);
   const fileUrl = authUrl(`/api/v1/books/${bookId}/file`);
   const supportsReader = isSupportedBookReaderFormat(book.format);
-  const canEmbed = book.format === 'pdf' || book.format === 'txt';
   const readerActionLabel = formatReaderActionLabel(book, progress);
   const resumeLabel = progress && hasSavedReadingState(progress) ? formatContinueReadingMeta(book, progress) : '';
-  const previewSubtitle = canEmbed
-    ? 'Supported books open through the shared reader route, and PDF or TXT files can still be previewed inline.'
-    : 'Open EPUB, PDF, or TXT from the shared reader route so resume state stays consistent across formats.';
 
   return (
     <div className="page-stack">
@@ -138,7 +134,7 @@ export default function BookDetail() {
       />
 
       <div className="detail-grid">
-        <Panel title="Summary" subtitle="A lightweight detail surface now routes supported books through the shared reader entrypoint.">
+        <Panel title="Summary" subtitle="The detail page stays object-focused: metadata, ownership, and the next action. Reading now happens in a separate surface.">
           <div className="detail-hero">
             <div className="detail-cover">
               {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
@@ -155,33 +151,33 @@ export default function BookDetail() {
                 <div><dt>Pages</dt><dd>{book.page_count || 'Unknown'}</dd></div>
                 <div><dt>ISBN</dt><dd>{book.isbn || 'Not set'}</dd></div>
                 <div><dt>Library</dt><dd><Link to={`/libraries/${book.library_id}`}>Open library</Link></dd></div>
-                {supportsReader ? (
-                  <div>
-                    <dt>Resume</dt>
-                    <dd>
-                      <Link to={bookReadPath(bookId)}>{readerActionLabel}</Link>
-                    </dd>
-                  </div>
-                ) : null}
               </dl>
             </div>
           </div>
         </Panel>
 
-        <Panel title="Preview" subtitle={previewSubtitle}>
-          {canEmbed ? (
-            <iframe className="document-frame" src={streamUrl} title={book.title} />
-          ) : (
-            <EmptyState
-              title="Shared reader route"
-              description="Open EPUB, PDF, or TXT in the dedicated reader route to continue reading and keep resume state aligned across formats."
-              action={
+        <Panel title="Access" subtitle="Open the dedicated reader when you want immersion. Keep file-level actions here.">
+          <div className="detail-copy standalone-copy">
+            <div className="context-grid">
+              {supportsReader ? (
                 <Link className="button button-primary" to={bookReadPath(bookId)}>
                   {readerActionLabel}
                 </Link>
-              }
-            />
-          )}
+              ) : (
+                <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
+                  Open original
+                </a>
+              )}
+              <a className="button button-secondary" href={fileUrl}>
+                Download file
+              </a>
+            </div>
+            <dl className="detail-list">
+              <div><dt>Reader route</dt><dd>{supportsReader ? 'Dedicated reader available' : 'Format fallback only'}</dd></div>
+              <div><dt>Resume</dt><dd>{resumeLabel || 'No saved reading position yet'}</dd></div>
+              <div><dt>Delivery</dt><dd>{supportsReader ? 'Detail and reading are now decoupled' : 'Open the raw stream or download the file'}</dd></div>
+            </dl>
+          </div>
         </Panel>
       </div>
 

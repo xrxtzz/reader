@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, bookReadPath } from './client';
+import { api, bookReadPath, paperReadPath } from './client';
 import type { BatchReadingProgressMap, Job, JobListResponse, LibrarySource, MetadataRefreshAck, ReadingProgress, ScanLibraryAck } from './client';
 
 describe('api client', () => {
@@ -245,5 +245,6 @@ describe('api client', () => {
 
   it('builds the shared reader route for supported books', () => {
     expect(bookReadPath('book-1')).toBe('/books/book-1/read');
+    expect(paperReadPath('paper-1')).toBe('/papers/paper-1/read');
   });
 });

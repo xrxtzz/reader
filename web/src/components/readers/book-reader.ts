@@ -30,6 +30,11 @@ export interface ReaderSessionRow {
   value: string;
 }
 
+interface BuildSessionRowOptions {
+  epubLocationCount?: number;
+  epubSectionLabel?: string;
+}
+
 function clampProgress(value: number) {
   if (!Number.isFinite(value)) {
     return 0;
@@ -227,16 +232,23 @@ export function readerBadges(book: Pick<Book, 'format'>, progress?: ReadingProgr
   return badges;
 }
 
-export function buildSessionRows(book: Pick<Book, 'format'>, progress?: ReadingProgress | null): ReaderSessionRow[] {
+export function buildSessionRows(
+  book: Pick<Book, 'format'>,
+  progress?: ReadingProgress | null,
+  options: BuildSessionRowOptions = {},
+): ReaderSessionRow[] {
   if (book.format === 'epub') {
     const position = parseEpubPosition(progress?.position);
+    const hasStableLocation = typeof position?.location === 'number' && position.location >= 0 && !!options.epubLocationCount;
+    const readerLocation = hasStableLocation
+      ? `Location ${Math.min((position?.location ?? 0) + 1, options.epubLocationCount ?? 0)} / ${options.epubLocationCount}`
+      : 'Resolving location map...';
+
     return [
+      { label: 'Progress', value: progressPercent(progress?.progress ?? position?.percentage ?? 0) },
+      { label: 'Reader location', value: readerLocation },
+      { label: 'Current chapter', value: options.epubSectionLabel || position?.href || 'Unknown section' },
       { label: 'Restored CFI', value: position?.cfi || 'Start of book' },
-      { label: 'Section', value: position?.href || 'Unknown section' },
-      {
-        label: 'Displayed page',
-        value: position?.displayed ? `${position.displayed.page} / ${position.displayed.total}` : 'Unknown',
-      },
     ];
   }
 

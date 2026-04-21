@@ -126,8 +126,7 @@ describe('Dashboard', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'Continue reading' })).toBeInTheDocument();
-    expect(screen.getByText('EPUB Fixture')).toBeInTheDocument();
+    expect(await screen.findByText('EPUB Fixture')).toBeInTheDocument();
     expect(screen.getByText('PDF Fixture')).toBeInTheDocument();
     expect(screen.getByText('TXT Fixture')).toBeInTheDocument();
     expect(screen.getByText('42% complete')).toBeInTheDocument();

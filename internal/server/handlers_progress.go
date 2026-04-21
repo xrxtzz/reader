@@ -75,8 +75,9 @@ func (s *Server) handleUpdateProgress(w http.ResponseWriter, r *http.Request) {
 			is_finished = excluded.is_finished,
 			finished_at = CASE WHEN excluded.is_finished = 1 AND reading_progress.is_finished = 0 THEN ? ELSE reading_progress.finished_at END,
 			updated_at = ?
-	`, id, claims.UserID, contentType, contentID, req.Progress, req.Position, req.IsFinished, now, now, now)
+	`, id, claims.UserID, contentType, contentID, req.Progress, req.Position, req.IsFinished, now, now, now, now)
 	if err != nil {
+		s.log.Error("failed to update progress", "content_type", contentType, "content_id", contentID, "error", err)
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update progress"})
 		return
 	}

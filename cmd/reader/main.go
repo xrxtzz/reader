@@ -117,12 +117,13 @@ func main() {
 		}
 	}
 
-	// Serve embedded frontend
-	webFS, err := fs.Sub(web.DistFS, "dist")
+	// Serve frontend assets, preferring local dist files during development.
+	webFS, webSource, err := resolveFrontendFS()
 	if err != nil {
-		slog.Error("failed to load embedded frontend", "error", err)
+		slog.Error("failed to load frontend assets", "error", err)
 		os.Exit(1)
 	}
+	slog.Info("frontend assets ready", "source", webSource)
 	srv.ServeSPA(webFS)
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
@@ -144,6 +145,44 @@ func resolveConfigPath() string {
 	}
 
 	return filepath.Join(filepath.Clean(runtimeRoot), "config", "config.yaml")
+}
+
+func resolveFrontendFS() (fs.FS, string, error) {
+	if override := os.Getenv("READER_WEB_DIST_DIR"); override != "" {
+		webFS, err := resolveFrontendDir(override)
+		if err != nil {
+			return nil, "", fmt.Errorf("resolve READER_WEB_DIST_DIR: %w", err)
+		}
+		return webFS, fmt.Sprintf("filesystem:%s", filepath.Clean(override)), nil
+	}
+
+	if webFS, err := resolveFrontendDir(filepath.Join("web", "dist")); err == nil {
+		return webFS, "filesystem:web/dist", nil
+	}
+
+	webFS, err := fs.Sub(web.DistFS, "dist")
+	if err != nil {
+		return nil, "", fmt.Errorf("load embedded dist: %w", err)
+	}
+
+	return webFS, "embedded:dist", nil
+}
+
+func resolveFrontendDir(dir string) (fs.FS, error) {
+	cleanDir := filepath.Clean(dir)
+
+	info, err := os.Stat(cleanDir)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%s is not a directory", cleanDir)
+	}
+	if _, err := os.Stat(filepath.Join(cleanDir, "index.html")); err != nil {
+		return nil, err
+	}
+
+	return os.DirFS(cleanDir), nil
 }
 
 func runPeriodicScan(database *sql.DB, jobRunner *scanner.ScanJobRunner, interval time.Duration, logger *slog.Logger) {

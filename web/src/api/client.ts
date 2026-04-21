@@ -411,3 +411,7 @@ export function authUrl(path: string): string {
 export function bookReadPath(bookId: string): string {
   return `/books/${bookId}/read`;
 }
+
+export function paperReadPath(paperId: string): string {
+  return `/papers/${paperId}/read`;
+}

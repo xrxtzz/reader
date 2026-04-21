@@ -183,18 +183,18 @@
 | [x] | 书籍有独立 detail 页面 | E5 | 新 Web 基线已补上 |
 | [x] | 漫画有独立 detail 页面 | E2 | 已实现 |
 | [x] | 论文有独立 detail 页面 | E5 | 新 Web 基线已补上 |
-| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 已统一接入 metadata panel，书籍 EPUB/PDF/TXT 已补 resume action，但 organization 仍缺失 |
+| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 书籍与论文 detail 已进一步去掉内嵌预览、把阅读入口拆到独立 reader route，三类 detail 也都接了 metadata panel，但 organization 仍缺失 |
 
 ### 3.9 Reading Access
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以阅读 EPUB | E3 | Web 已补上最小 EPUB reader route，可在线打开 server stream 并保存 CFI-based 进度 |
-| [x] | 用户可以阅读 PDF | E3 | 书籍 PDF 已补共享 reader route 和 page-based resume，论文仍待统一到同一 reader shell |
+| [x] | 用户可以阅读 EPUB | E3 | Web EPUB reader 已切到独立 route，改为先拉取 archived EPUB 二进制再交给 `epub.js`；首屏 blank / reflow 触发错位和整章跳页问题已修正，当前支持目录跳转、主题/字体调节、自动/手动分栏和 CFI-based resume，剩余主要是交互打磨 |
+| [x] | 用户可以阅读 PDF | E3 | 书籍与论文都已切到 dedicated PDF reader route，改为内容优先的 immersive reader chrome，支持 app-controlled pagination、drawer controls 和 page-based resume |
 | [x] | 用户可以阅读 TXT | E2 | 书籍 TXT 已补共享 reader route 和 scroll-ratio-based resume |
 | [x] | 用户可以阅读漫画章节 | E3 | Manga detail 已提供页面条带式阅读 |
 | [x] | 用户可以下载原始文件 | E1 | 后端已支持 |
-| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 已补第一版 shared reader shell，论文与漫画仍未统一 |
+| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 与论文 PDF reader 已统一为内容优先、控件按需浮现、location/settings/info drawer 的 immersive shell；EPUB 也已补回 paginated + spread controls，漫画 reader 仍未收敛到同一套外壳 |
 
 ### 3.10 Reading Continuity
 
@@ -204,7 +204,7 @@
 | [x] | 系统支持批量读取阅读进度 | E1 | 已实现 |
 | [x] | 用户可以创建书签 | E2 | 已实现 |
 | [x] | 用户可以删除书签 | E1 | 已实现 |
-| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | 书籍 EPUB/PDF/TXT 已落到 `epub_cfi` / `pdf_page` / `scroll_ratio`，其他内容类型仍需继续收敛 |
+| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | 书籍 EPUB/PDF/TXT 已落到 `epub_cfi` / `pdf_page` / `scroll_ratio`；Web EPUB 已不再把不稳定的章节内页码当作固定页码展示，但其他内容类型和多端契约仍需继续收敛 |
 | [-] | 用户可以从首页和详情页恢复阅读 | E2 | 书籍 EPUB/PDF/TXT 已支持从 detail 和 dashboard continue reading，但还不是跨类型完整方案 |
 
 ### 3.11 Organization
@@ -283,8 +283,8 @@
 | [x] | 管理员可以在 detail 页面触发 metadata refresh | E2 | 三类 detail 已统一接入 refresh action |
 | [-] | 管理员可以在 detail 页面查看 metadata refresh 历史结果 | E2 | 当前只展示最新一条 refresh job/message，没有完整历史列表 |
 | [x] | 书籍遵循 browse -> detail -> read | E5 | EPUB/PDF/TXT 书籍已统一到 detail -> shared reader route |
-| [-] | 论文遵循 browse -> detail -> read | E5 | detail 已有，reader shell 仍需统一 |
-| [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 新骨架已统一方向，阅读层仍不齐 |
+| [x] | 论文遵循 browse -> detail -> read | E5 | 论文 detail 和 shared reader route 都已接通 |
+| [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 书籍与论文已经统一到 detail -> dedicated reader route，漫画 reader 和整体交互细节仍待继续收敛 |
 
 ### 4.5 Organization Journeys
 
