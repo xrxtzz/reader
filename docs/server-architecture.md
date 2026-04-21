@@ -153,6 +153,21 @@ services:
 - `manual_import`
   管理员在 server 所在机器上显式触发的导入
 
+当前基线已经支持的最小形态是：
+
+- 从 mounted source 中挑选文件或漫画目录
+- 导入到一个目标 library
+- 按该 library 的 `import_policy` 执行 `copy / move / hardlink`
+- 记录 `manual_import` job
+- 导入完成后触发目标 library 的扫描发布
+
+这还不是完整 intake pipeline：
+
+- 还没有 upload
+- 还没有 staging / quarantine
+- 还没有 fingerprint 冲突处理
+- 也还没有细粒度 stage/progress
+
 ### 4.3 Import Policy
 
 建议至少约定四种策略：
@@ -190,6 +205,19 @@ services:
 
 - 创建 job
 - 记录 source、target library、初始文件信息
+
+当前 watcher 基线的目标行为是更接近 Jellyfin 那种 real-time monitoring：
+
+- watcher 负责自动感知 mounted library 下的文件系统变化
+- 它主要服务于 `scan_mode=auto` 的 library
+- 它应递归覆盖 library 下的子目录，而不只是根目录
+- `create / write / remove / rename` 都会触发对应 library 的重扫
+- 定时 `Scan Library` 仍然保留，作为不支持文件事件的挂载方式的兜底
+
+这条链路仍有明确前提：
+
+- 它依赖底层文件系统事件能力，而不是轮询
+- 某些网络挂载、对象存储映射或不支持原生 watcher 的方案上，只能依赖定时扫描
 
 ### 5.2 Staging
 

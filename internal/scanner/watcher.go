@@ -3,11 +3,14 @@ package scanner
 import (
 	"database/sql"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/xrxtzz/reader/internal/model"
+	"github.com/xrxtzz/reader/internal/storage"
 )
 
 type Watcher struct {
@@ -16,6 +19,9 @@ type Watcher struct {
 	jobRunner *ScanJobRunner
 	log       *slog.Logger
 	watcher   *fsnotify.Watcher
+	mu        sync.Mutex
+	watched   map[string]struct{}
+	debounce  map[string]time.Time
 }
 
 func NewWatcher(db *sql.DB, sc *Scanner, jobRunner *ScanJobRunner, logger *slog.Logger) (*Watcher, error) {
@@ -23,12 +29,18 @@ func NewWatcher(db *sql.DB, sc *Scanner, jobRunner *ScanJobRunner, logger *slog.
 	if err != nil {
 		return nil, err
 	}
-	return &Watcher{db: db, scanner: sc, jobRunner: jobRunner, log: logger, watcher: w}, nil
+	return &Watcher{
+		db:        db,
+		scanner:   sc,
+		jobRunner: jobRunner,
+		log:       logger,
+		watcher:   w,
+		watched:   make(map[string]struct{}),
+		debounce:  make(map[string]time.Time),
+	}, nil
 }
 
 func (w *Watcher) Start() {
-	debounce := make(map[string]time.Time)
-
 	go func() {
 		for {
 			select {
@@ -36,16 +48,7 @@ func (w *Watcher) Start() {
 				if !ok {
 					return
 				}
-				if event.Has(fsnotify.Create) || event.Has(fsnotify.Write) {
-					now := time.Now()
-					dir := filepath.Dir(event.Name)
-					if last, exists := debounce[dir]; exists && now.Sub(last) < 5*time.Second {
-						continue
-					}
-					debounce[dir] = now
-
-					go w.rescanLibraryContaining(event.Name)
-				}
+				w.handleEvent(event)
 			case err, ok := <-w.watcher.Errors:
 				if !ok {
 					return
@@ -69,7 +72,10 @@ func (w *Watcher) WatchAllLibraries() {
 		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
 			continue
 		}
-		if err := w.watcher.Add(lib.Path); err != nil {
+		if lib.ScanMode != "auto" {
+			continue
+		}
+		if err := w.watchPathRecursive(lib.Path); err != nil {
 			w.log.Warn("watcher: failed to watch", "path", lib.Path, "error", err)
 		} else {
 			w.log.Info("watching library", "name", lib.Name, "path", lib.Path)
@@ -78,7 +84,7 @@ func (w *Watcher) WatchAllLibraries() {
 }
 
 func (w *Watcher) AddPath(path string) {
-	if err := w.watcher.Add(path); err != nil {
+	if err := w.watchPathRecursive(path); err != nil {
 		w.log.Warn("watcher: failed to add path", "path", path, "error", err)
 	}
 }
@@ -88,9 +94,66 @@ func (w *Watcher) Close() error {
 }
 
 func (w *Watcher) rescanLibraryContaining(filePath string) {
+	lib, err := w.findLibraryContaining(filePath)
+	if err != nil || lib == nil {
+		return
+	}
+	w.queueLibraryRescan(*lib, filePath)
+}
+
+func (w *Watcher) handleEvent(event fsnotify.Event) {
+	if event.Has(fsnotify.Create) {
+		_ = w.watchPathRecursive(event.Name)
+	}
+	if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
+		w.unwatchPathPrefix(event.Name)
+	}
+	if !(event.Has(fsnotify.Create) || event.Has(fsnotify.Write) || event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)) {
+		return
+	}
+
+	lib, err := w.findLibraryContaining(event.Name)
+	if err != nil || lib == nil {
+		return
+	}
+
+	w.mu.Lock()
+	last := w.debounce[lib.ID]
+	now := time.Now()
+	if now.Sub(last) < 5*time.Second {
+		w.mu.Unlock()
+		return
+	}
+	w.debounce[lib.ID] = now
+	w.mu.Unlock()
+
+	go w.queueLibraryRescan(*lib, event.Name)
+}
+
+func (w *Watcher) queueLibraryRescan(lib model.Library, filePath string) {
+	if lib.ScanMode != "auto" {
+		return
+	}
+
+	w.log.Info("file change detected, rescanning", "library", lib.Name, "trigger", filePath)
+	if w.jobRunner != nil {
+		jobID, err := w.jobRunner.QueueLibraryScan(lib)
+		if err != nil {
+			w.log.Error("failed to queue rescan job", "library", lib.Name, "trigger", filePath, "error", err)
+		} else {
+			w.log.Info("queued rescan job", "library", lib.Name, "job_id", jobID, "trigger", filePath)
+		}
+		return
+	}
+	if err := w.scanner.ScanLibrary(lib); err != nil {
+		w.log.Error("rescan failed", "library", lib.Name, "error", err)
+	}
+}
+
+func (w *Watcher) findLibraryContaining(filePath string) (*model.Library, error) {
 	rows, err := w.db.Query("SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries")
 	if err != nil {
-		return
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -99,25 +162,72 @@ func (w *Watcher) rescanLibraryContaining(filePath string) {
 		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
 			continue
 		}
-		abs, _ := filepath.Abs(filePath)
-		libAbs, _ := filepath.Abs(lib.Path)
-		rel, err := filepath.Rel(libAbs, abs)
-		if err != nil || len(rel) > 1 && rel[:2] == ".." {
+		if lib.ScanMode != "auto" {
 			continue
 		}
-		w.log.Info("file change detected, rescanning", "library", lib.Name, "trigger", filePath)
-		if w.jobRunner != nil {
-			jobID, err := w.jobRunner.QueueLibraryScan(lib)
-			if err != nil {
-				w.log.Error("failed to queue rescan job", "library", lib.Name, "trigger", filePath, "error", err)
-			} else {
-				w.log.Info("queued rescan job", "library", lib.Name, "job_id", jobID, "trigger", filePath)
-			}
-			return
+		abs, err := filepath.Abs(filePath)
+		if err != nil {
+			continue
 		}
-		if err := w.scanner.ScanLibrary(lib); err != nil {
-			w.log.Error("rescan failed", "library", lib.Name, "error", err)
+		libAbs, err := filepath.Abs(lib.Path)
+		if err != nil {
+			continue
 		}
-		return
+		if !storage.IsWithinRoot(abs, libAbs) {
+			continue
+		}
+		return &lib, nil
+	}
+	return nil, rows.Err()
+}
+
+func (w *Watcher) watchPathRecursive(path string) error {
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return err
+	}
+	return filepath.WalkDir(path, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		return w.addWatch(current)
+	})
+}
+
+func (w *Watcher) addWatch(path string) error {
+	cleaned := filepath.Clean(path)
+
+	w.mu.Lock()
+	if _, ok := w.watched[cleaned]; ok {
+		w.mu.Unlock()
+		return nil
+	}
+	w.mu.Unlock()
+
+	if err := w.watcher.Add(cleaned); err != nil {
+		return err
+	}
+
+	w.mu.Lock()
+	w.watched[cleaned] = struct{}{}
+	w.mu.Unlock()
+	return nil
+}
+
+func (w *Watcher) unwatchPathPrefix(path string) {
+	cleaned := filepath.Clean(path)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	for watchedPath := range w.watched {
+		if watchedPath != cleaned && !storage.IsWithinRoot(watchedPath, cleaned) {
+			continue
+		}
+		_ = w.watcher.Remove(watchedPath)
+		delete(w.watched, watchedPath)
 	}
 }

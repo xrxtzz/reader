@@ -84,6 +84,7 @@ func (s *Server) setupRoutes() {
 			r.Put("/libraries/{id}", s.handleUpdateLibrary)
 			r.Delete("/libraries/{id}", s.handleDeleteLibrary)
 			r.Post("/libraries/{id}/scan", s.handleScanLibrary)
+			r.Post("/libraries/{id}/import", s.handleImportLibrary)
 
 			// Jobs
 			r.Get("/jobs", s.handleListJobs)

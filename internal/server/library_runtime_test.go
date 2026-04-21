@@ -15,6 +15,7 @@ import (
 	"github.com/xrxtzz/reader/internal/auth"
 	"github.com/xrxtzz/reader/internal/db"
 	"github.com/xrxtzz/reader/internal/model"
+	"github.com/xrxtzz/reader/internal/scanner"
 )
 
 func TestCreateLibraryRejectsPathOutsideConfiguredMediaRoots(t *testing.T) {
@@ -45,6 +46,7 @@ func TestCreateLibraryPersistsStorageSettings(t *testing.T) {
 		"name":          "Books",
 		"type":          "book",
 		"path":          libraryDir,
+		"scan_mode":     "manual",
 		"writable":      true,
 		"import_policy": "copy",
 	})
@@ -65,8 +67,8 @@ func TestCreateLibraryPersistsStorageSettings(t *testing.T) {
 	if created.Path != libraryDir {
 		t.Fatalf("expected path %q, got %q", libraryDir, created.Path)
 	}
-	if created.ScanMode != "auto" {
-		t.Fatalf("expected scan_mode auto, got %q", created.ScanMode)
+	if created.ScanMode != "manual" {
+		t.Fatalf("expected scan_mode manual, got %q", created.ScanMode)
 	}
 	if !created.Writable {
 		t.Fatalf("expected writable true")
@@ -77,12 +79,34 @@ func TestCreateLibraryPersistsStorageSettings(t *testing.T) {
 
 	var writable bool
 	var importPolicy string
-	err := database.QueryRow("SELECT writable, import_policy FROM libraries WHERE id = ?", created.ID).Scan(&writable, &importPolicy)
+	var scanMode string
+	err := database.QueryRow("SELECT scan_mode, writable, import_policy FROM libraries WHERE id = ?", created.ID).Scan(&scanMode, &writable, &importPolicy)
 	if err != nil {
 		t.Fatalf("query persisted library: %v", err)
 	}
-	if !writable || importPolicy != "copy" {
-		t.Fatalf("unexpected persisted storage settings: writable=%v import_policy=%q", writable, importPolicy)
+	if scanMode != "manual" || !writable || importPolicy != "copy" {
+		t.Fatalf("unexpected persisted storage settings: scan_mode=%q writable=%v import_policy=%q", scanMode, writable, importPolicy)
+	}
+}
+
+func TestCreateLibraryRejectsInvalidScanMode(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, nil)
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name":      "Books",
+		"type":      "book",
+		"path":      libraryDir,
+		"scan_mode": "watched",
+	})
+
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", resp.Code, resp.Body.String())
 	}
 }
 
@@ -249,7 +273,45 @@ func TestUpdateLibraryRejectsConflictingLibraryPaths(t *testing.T) {
 	}
 }
 
-func TestListLibraryDirectoriesReturnsChildDirectoriesOnly(t *testing.T) {
+func TestUpdateLibraryPersistsScanMode(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name": "Books",
+		"type": "book",
+		"path": libraryDir,
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/libraries/"+created.ID, map[string]any{
+		"scan_mode": "manual",
+	})
+	if resp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var updated struct {
+		ScanMode string `json:"scan_mode"`
+	}
+	decodeJSONResponse(t, resp, &updated)
+	if updated.ScanMode != "manual" {
+		t.Fatalf("expected scan_mode manual, got %q", updated.ScanMode)
+	}
+
+	var scanMode string
+	if err := database.QueryRow("SELECT scan_mode FROM libraries WHERE id = ?", created.ID).Scan(&scanMode); err != nil {
+		t.Fatalf("query scan mode: %v", err)
+	}
+	if scanMode != "manual" {
+		t.Fatalf("expected persisted scan mode manual, got %q", scanMode)
+	}
+}
+
+func TestListLibraryDirectoriesReturnsChildDirectoriesAndFiles(t *testing.T) {
 	root := t.TempDir()
 	alphaDir := filepath.Join(root, "alpha")
 	betaDir := filepath.Join(root, "beta")
@@ -261,6 +323,10 @@ func TestListLibraryDirectoriesReturnsChildDirectoriesOnly(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("ignore"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
+	}
+	pdfPath := filepath.Join(root, "paper.pdf")
+	if err := os.WriteFile(pdfPath, []byte("pdf"), 0o644); err != nil {
+		t.Fatalf("write pdf file: %v", err)
 	}
 
 	srv, _, token := newLibraryTestServer(t, []string{root}, nil)
@@ -276,6 +342,11 @@ func TestListLibraryDirectoriesReturnsChildDirectoriesOnly(t *testing.T) {
 			Name string `json:"name"`
 			Path string `json:"path"`
 		} `json:"directories"`
+		Files []struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+			Size int64  `json:"size"`
+		} `json:"files"`
 	}
 	decodeJSONResponse(t, resp, &listing)
 
@@ -287,6 +358,15 @@ func TestListLibraryDirectoriesReturnsChildDirectoriesOnly(t *testing.T) {
 	}
 	if listing.Directories[0].Path != alphaDir || listing.Directories[1].Path != betaDir {
 		t.Fatalf("unexpected directories: %+v", listing.Directories)
+	}
+	if len(listing.Files) != 2 {
+		t.Fatalf("expected 2 files, got %d", len(listing.Files))
+	}
+	if listing.Files[0].Name != "note.txt" || listing.Files[1].Path != pdfPath {
+		t.Fatalf("unexpected files: %+v", listing.Files)
+	}
+	if listing.Files[1].Size != 3 {
+		t.Fatalf("expected pdf size 3, got %d", listing.Files[1].Size)
 	}
 }
 
@@ -356,6 +436,155 @@ func TestScanLibraryCreatesAndCompletesJob(t *testing.T) {
 			t.Fatalf("timed out waiting for job completion, last status=%q", status)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestImportLibraryCopiesBookAndCreatesCatalogRecord(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	dropDir := filepath.Join(root, "drop")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+	if err := os.MkdirAll(dropDir, 0o755); err != nil {
+		t.Fatalf("mkdir drop dir: %v", err)
+	}
+
+	sourcePath := filepath.Join(dropDir, "guard.epub")
+	if err := os.WriteFile(sourcePath, []byte("epub-data"), 0o644); err != nil {
+		t.Fatalf("write source file: %v", err)
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+	sc := scanner.New(database, slog.New(slog.NewTextHandler(ioDiscard{}, nil)), nil)
+	srv.SetScanCallback(sc.ScanLibrary)
+
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/import", map[string]any{
+		"source_path": sourcePath,
+	})
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var ack struct {
+		Status     string `json:"status"`
+		JobID      string `json:"job_id"`
+		ResourceID string `json:"resource_id"`
+	}
+	decodeJSONResponse(t, resp, &ack)
+	if ack.Status != "queued" || ack.JobID == "" || ack.ResourceID != created.ID {
+		t.Fatalf("unexpected import ack: %+v", ack)
+	}
+
+	waitForJobStatus(t, database, ack.JobID, model.JobStatusSucceeded)
+
+	importedPath := filepath.Join(libraryDir, "guard.epub")
+	if _, err := os.Stat(sourcePath); err != nil {
+		t.Fatalf("expected source to remain after copy import: %v", err)
+	}
+	if _, err := os.Stat(importedPath); err != nil {
+		t.Fatalf("expected imported file at %q: %v", importedPath, err)
+	}
+
+	var filePath, title string
+	err := database.QueryRow("SELECT file_path, title FROM books WHERE library_id = ?", created.ID).Scan(&filePath, &title)
+	if err != nil {
+		t.Fatalf("query imported book: %v", err)
+	}
+	if filePath != importedPath || title != "guard" {
+		t.Fatalf("unexpected imported record: file_path=%q title=%q", filePath, title)
+	}
+
+	var jobType, message string
+	err = database.QueryRow("SELECT type, COALESCE(message, '') FROM jobs WHERE id = ?", ack.JobID).Scan(&jobType, &message)
+	if err != nil {
+		t.Fatalf("query import job: %v", err)
+	}
+	if jobType != string(model.JobTypeManualImport) || message != "Imported guard.epub" {
+		t.Fatalf("unexpected import job state: type=%q message=%q", jobType, message)
+	}
+}
+
+func TestImportLibraryRejectsReferencePolicyForExternalSource(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	dropDir := filepath.Join(root, "drop")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+	if err := os.MkdirAll(dropDir, 0o755); err != nil {
+		t.Fatalf("mkdir drop dir: %v", err)
+	}
+
+	sourcePath := filepath.Join(dropDir, "guard.epub")
+	if err := os.WriteFile(sourcePath, []byte("epub-data"), 0o644); err != nil {
+		t.Fatalf("write source file: %v", err)
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, func(model.Library) error { return nil })
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"import_policy": "reference",
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/import", map[string]any{
+		"source_path": sourcePath,
+	})
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", resp.Code, resp.Body.String())
+	}
+	if !bytes.Contains(resp.Body.Bytes(), []byte("reference import policy can only index files already inside the library path")) {
+		t.Fatalf("unexpected response body: %s", resp.Body.String())
+	}
+}
+
+func TestImportLibraryRejectsSourceManagedByAnotherLibrary(t *testing.T) {
+	root := t.TempDir()
+	sourceLibraryDir := filepath.Join(root, "drop")
+	targetLibraryDir := filepath.Join(root, "books")
+	for _, dir := range []string{sourceLibraryDir, targetLibraryDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+
+	sourcePath := filepath.Join(sourceLibraryDir, "guard.epub")
+	if err := os.WriteFile(sourcePath, []byte("epub-data"), 0o644); err != nil {
+		t.Fatalf("write source file: %v", err)
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, func(model.Library) error { return nil })
+	createLibraryForTest(t, srv, token, map[string]any{
+		"name": "Drop zone",
+		"type": "book",
+		"path": sourceLibraryDir,
+	})
+	target := createLibraryForTest(t, srv, token, map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          targetLibraryDir,
+		"writable":      true,
+		"import_policy": "copy",
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+target.ID+"/import", map[string]any{
+		"source_path": sourcePath,
+	})
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d: %s", resp.Code, resp.Body.String())
+	}
+	if !bytes.Contains(resp.Body.Bytes(), []byte("source path is already managed by library")) {
+		t.Fatalf("unexpected response body: %s", resp.Body.String())
 	}
 }
 

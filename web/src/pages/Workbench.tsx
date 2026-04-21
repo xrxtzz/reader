@@ -1,19 +1,49 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ApiError, api } from '../api/client';
-import type { ImportPolicy, Job, Library, LibraryConflictErrorBody, LibraryDirectoryListing, LibrarySource, User } from '../api/client';
+import type { ImportPolicy, Job, Library, LibraryConflictErrorBody, LibraryDirectoryListing, LibrarySource, ScanMode, User } from '../api/client';
 import { JobList, LibrarySourceList } from '../components/runtime';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import { describeLibraryPathConflict, findLibraryPathConflict, findSourceRootForPath } from '../library-paths';
 import { useAuthStore } from '../store/auth';
 
 const importPolicies: ImportPolicy[] = ['reference', 'copy', 'move', 'hardlink'];
+const scanModes: ScanMode[] = ['auto', 'manual'];
 const defaultForm = {
   name: '',
   type: 'book' as Library['type'],
+  scanMode: 'auto' as ScanMode,
   writable: false,
   importPolicy: 'reference' as ImportPolicy,
 };
+
+function isSupportedImportCandidate(libraryType: Library['type'], path: string, isDirectory: boolean) {
+  const lowerPath = path.toLowerCase();
+
+  switch (libraryType) {
+    case 'book':
+      return !isDirectory && ['.epub', '.pdf', '.mobi', '.txt'].some((ext) => lowerPath.endsWith(ext));
+    case 'paper':
+      return !isDirectory && lowerPath.endsWith('.pdf');
+    case 'manga':
+      return isDirectory || lowerPath.endsWith('.zip') || lowerPath.endsWith('.cbz');
+    default:
+      return false;
+  }
+}
+
+function formatFileSize(size: number) {
+  if (size < 1024) {
+    return `${size} B`;
+  }
+  if (size < 1024 * 1024) {
+    return `${(size / 1024).toFixed(1)} KB`;
+  }
+  if (size < 1024 * 1024 * 1024) {
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat(undefined, {
@@ -32,10 +62,14 @@ export default function Workbench() {
   const [directoryListing, setDirectoryListing] = useState<LibraryDirectoryListing | null>(null);
   const [selectedRoot, setSelectedRoot] = useState('');
   const [selectedPath, setSelectedPath] = useState('');
+  const [selectedImportLibraryId, setSelectedImportLibraryId] = useState('');
   const [editingLibraryId, setEditingLibraryId] = useState<string | null>(null);
+  const [importingPath, setImportingPath] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
+  const [importError, setImportError] = useState('');
+  const [importMessage, setImportMessage] = useState('');
   const [form, setForm] = useState({
     ...defaultForm,
   });
@@ -44,6 +78,10 @@ export default function Workbench() {
   const editingLibrary = useMemo(
     () => libraries.find((library) => library.id === editingLibraryId) || null,
     [editingLibraryId, libraries],
+  );
+  const selectedImportLibrary = useMemo(
+    () => libraries.find((library) => library.id === selectedImportLibraryId) || null,
+    [libraries, selectedImportLibraryId],
   );
   const pathConflict = useMemo(
     () => findLibraryPathConflict(selectedPath, libraries, editingLibraryId),
@@ -64,13 +102,25 @@ export default function Workbench() {
       setSources(sourcesResponse);
       setJobs(jobsResponse);
       setUsers(usersResponse);
+      if (!selectedImportLibraryId || !librariesResponse.some((library) => library.id === selectedImportLibraryId)) {
+        setSelectedImportLibraryId(librariesResponse[0]?.id || '');
+      }
 
-      if (!selectedRoot && sourcesResponse.length > 0) {
-        const firstRoot = sourcesResponse[0].path;
-        setSelectedRoot(firstRoot);
-        setSelectedPath(firstRoot);
-        const listing = await api.getLibraryDirectories(firstRoot);
+      const fallbackRoot = sourcesResponse[0]?.path || '';
+      const nextRoot =
+        selectedRoot && sourcesResponse.some((source) => source.path === selectedRoot)
+          ? selectedRoot
+          : fallbackRoot;
+      const nextPath = selectedPath && nextRoot && selectedPath.startsWith(nextRoot) ? selectedPath : nextRoot;
+
+      setSelectedRoot(nextRoot);
+      setSelectedPath(nextPath);
+
+      if (nextPath) {
+        const listing = await api.getLibraryDirectories(nextPath);
         setDirectoryListing(listing);
+      } else {
+        setDirectoryListing(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load workbench');
@@ -123,6 +173,7 @@ export default function Workbench() {
         await api.updateLibrary(editingLibrary.id, {
           name: form.name.trim(),
           path: selectedPath,
+          scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
         });
@@ -131,6 +182,7 @@ export default function Workbench() {
           name: form.name.trim(),
           type: form.type,
           path: selectedPath,
+          scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
         });
@@ -150,6 +202,7 @@ export default function Workbench() {
     setForm({
       name: library.name,
       type: library.type,
+      scanMode: library.scan_mode,
       writable: library.writable,
       importPolicy: library.import_policy,
     });
@@ -196,6 +249,23 @@ export default function Workbench() {
     }
   }
 
+  async function handleImport(library: Library, sourcePath: string) {
+    setImportingPath(sourcePath);
+    setImportError('');
+    setImportMessage('');
+    try {
+      const ack = await api.importLibrary(library.id, {
+        source_path: sourcePath,
+      });
+      setImportMessage(`Queued import for ${sourcePath.split('/').pop() || sourcePath} (${ack.job_id || 'job pending'}).`);
+      await loadData();
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Failed to queue import');
+    } finally {
+      setImportingPath('');
+    }
+  }
+
   if (user?.role !== 'admin') {
     return (
       <div className="page-stack">
@@ -214,6 +284,12 @@ export default function Workbench() {
     canGoUp && directoryListing
       ? directoryListing.path.slice(0, directoryListing.path.lastIndexOf('/')) || currentRoot?.path || ''
       : '';
+  const importDirectoryCandidates = selectedImportLibrary
+    ? directoryListing?.directories.filter((entry) => isSupportedImportCandidate(selectedImportLibrary.type, entry.path, true)) || []
+    : [];
+  const importFileCandidates = selectedImportLibrary
+    ? directoryListing?.files.filter((entry) => isSupportedImportCandidate(selectedImportLibrary.type, entry.path, false)) || []
+    : [];
 
   return (
     <div className="page-stack">
@@ -283,6 +359,22 @@ export default function Workbench() {
             ) : (
               <div className="mini-empty">No child directories at this level.</div>
             )}
+
+            {directoryListing?.files.length ? (
+              <div className="stack-list">
+                {directoryListing.files.map((file) => (
+                  <div key={file.path} className="list-row">
+                    <div>
+                      <h3>{file.name}</h3>
+                      <p>{file.path}</p>
+                    </div>
+                    <div className="row-meta">
+                      <span>{formatFileSize(file.size)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
         </Panel>
 
@@ -328,6 +420,19 @@ export default function Workbench() {
             {pathConflictMessage ? <p className="form-error">{pathConflictMessage}</p> : null}
 
             <label className="field">
+              <span className="field-label">Scan mode</span>
+              <select
+                className="select-input"
+                value={form.scanMode}
+                onChange={(event) => setForm((current) => ({ ...current, scanMode: event.target.value as ScanMode }))}
+              >
+                {scanModes.map((mode) => (
+                  <option key={mode} value={mode}>{mode}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
               <span className="field-label">Import policy</span>
               <select
                 className="select-input"
@@ -357,8 +462,105 @@ export default function Workbench() {
         </Panel>
       </div>
 
+      <Panel
+        title="Manual import"
+        subtitle="Pick a writable library, then import a file or chapter directory from the current mounted path. This is the first intake baseline before upload/staging lands."
+      >
+        {libraries.length === 0 ? (
+          <EmptyState title="No libraries available" description="Register a target library before importing content." />
+        ) : (
+          <div className="form-grid">
+            <label className="field field-full">
+              <span className="field-label">Import target library</span>
+              <select
+                className="select-input"
+                value={selectedImportLibraryId}
+                onChange={(event) => {
+                  setSelectedImportLibraryId(event.target.value);
+                  setImportError('');
+                  setImportMessage('');
+                }}
+              >
+                {libraries.map((library) => (
+                  <option key={library.id} value={library.id}>
+                    {library.name} · {library.type} · {library.import_policy}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {selectedImportLibrary ? (
+              <div className="field field-full">
+                <span className="field-label">Current target</span>
+                <p className="muted-copy">
+                  {selectedImportLibrary.path} · {selectedImportLibrary.writable ? 'writable' : 'read-only'} · {selectedImportLibrary.import_policy}
+                </p>
+              </div>
+            ) : null}
+
+            {selectedImportLibrary && importDirectoryCandidates.length === 0 && importFileCandidates.length === 0 ? (
+              <EmptyState
+                title="No import candidates here"
+                description="Browse to another mounted directory, or pick a different library type if the current files do not match."
+              />
+            ) : (
+              <div className="stack-list">
+                {importDirectoryCandidates.map((entry) => (
+                  <div key={entry.path} className="list-row">
+                    <div>
+                      <h3>{entry.name}</h3>
+                      <p>{entry.path}</p>
+                    </div>
+                    <div className="row-meta row-actions">
+                      <StatusBadge tone="neutral">directory</StatusBadge>
+                      <button
+                        type="button"
+                        className="button button-secondary button-compact"
+                        onClick={() => void selectDirectory(entry.path, selectedRoot)}
+                      >
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-primary button-compact"
+                        disabled={importingPath === entry.path}
+                        onClick={() => selectedImportLibrary ? void handleImport(selectedImportLibrary, entry.path) : undefined}
+                      >
+                        {importingPath === entry.path ? 'Importing…' : `Import ${entry.name}`}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {importFileCandidates.map((entry) => (
+                  <div key={entry.path} className="list-row">
+                    <div>
+                      <h3>{entry.name}</h3>
+                      <p>{entry.path}</p>
+                    </div>
+                    <div className="row-meta row-actions">
+                      <span>{formatFileSize(entry.size)}</span>
+                      <button
+                        type="button"
+                        className="button button-primary button-compact"
+                        disabled={importingPath === entry.path}
+                        onClick={() => selectedImportLibrary ? void handleImport(selectedImportLibrary, entry.path) : undefined}
+                      >
+                        {importingPath === entry.path ? 'Importing…' : `Import ${entry.name}`}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {importMessage ? <p className="muted-copy">{importMessage}</p> : null}
+            {importError ? <p className="form-error">{importError}</p> : null}
+          </div>
+        )}
+      </Panel>
+
       <div className="two-column-grid two-column-grid-wide">
-        <Panel title="Libraries" subtitle="The rebuilt admin baseline focuses on scan, delete, and source context first.">
+        <Panel title="Libraries" subtitle="The rebuilt admin baseline now covers registration, scan, and manual import targets.">
           {libraries.length === 0 ? (
             <EmptyState title="No libraries yet" description="Pick a mounted directory and register your first library." />
           ) : (
@@ -371,6 +573,7 @@ export default function Workbench() {
                   </div>
                   <div className="row-meta row-actions">
                     <StatusBadge tone="neutral">{library.type}</StatusBadge>
+                    <StatusBadge tone={library.scan_mode === 'auto' ? 'info' : 'neutral'}>{library.scan_mode}</StatusBadge>
                     <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? 'writable' : 'read-only'}</StatusBadge>
                     <StatusBadge tone="neutral">{library.import_policy}</StatusBadge>
                     <button type="button" className="button button-secondary button-compact" onClick={() => void handleEditLibrary(library)}>

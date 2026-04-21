@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../api/client';
-import type { Job, Library, LibraryDirectoryListing, LibrarySource, User } from '../api/client';
+import type { ImportLibraryAck, Job, Library, LibraryDirectoryListing, LibrarySource, User } from '../api/client';
 import { useAuthStore } from '../store/auth';
 import Workbench from './Workbench';
 
@@ -32,6 +32,7 @@ function bootstrapWorkbench({
     '/media/books': {
       path: '/media/books',
       directories: [],
+      files: [],
     },
   },
 }: BootstrapWorkbenchOptions = {}) {
@@ -40,7 +41,7 @@ function bootstrapWorkbench({
   vi.spyOn(api, 'getJobs').mockResolvedValue(jobs);
   vi.spyOn(api, 'getUsers').mockResolvedValue(users);
   vi.spyOn(api, 'getLibraryDirectories').mockImplementation(async (path: string) => {
-    return listings[path] || { path, directories: [] };
+    return listings[path] || { path, directories: [], files: [] };
   });
 }
 
@@ -144,7 +145,7 @@ describe('Workbench', () => {
   });
 
   it('lets admins edit an existing library and calls updateLibrary', async () => {
-    const initialLibraries = [
+    const initialLibraries: Library[] = [
       {
         id: 'library-1',
         name: 'Books',
@@ -156,10 +157,11 @@ describe('Workbench', () => {
         created_at: '2026-04-20T00:00:00Z',
       },
     ];
-    const updatedLibraries = [
+    const updatedLibraries: Library[] = [
       {
         ...initialLibraries[0],
         name: 'Books Revised',
+        scan_mode: 'auto' as const,
         writable: true,
         import_policy: 'copy' as const,
         created_at: '2026-04-20T00:00:00Z',
@@ -185,9 +187,10 @@ describe('Workbench', () => {
         return {
           path,
           directories: [{ name: 'books', path: '/media/books' }],
+          files: [],
         };
       }
-      return { path, directories: [] };
+      return { path, directories: [], files: [] };
     });
     const updateLibrary = vi.spyOn(api, 'updateLibrary').mockResolvedValue(updatedLibraries[0]);
 
@@ -200,6 +203,7 @@ describe('Workbench', () => {
 
     const nameInput = await screen.findByLabelText('Library name');
     fireEvent.change(nameInput, { target: { value: 'Books Revised' } });
+    fireEvent.change(screen.getByLabelText('Scan mode'), { target: { value: 'auto' } });
     fireEvent.click(screen.getByLabelText('Library path is writable for server-side file operations.'));
     fireEvent.change(screen.getByLabelText('Import policy'), { target: { value: 'copy' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -208,6 +212,7 @@ describe('Workbench', () => {
       expect(updateLibrary).toHaveBeenCalledWith('library-1', {
         name: 'Books Revised',
         path: '/media/books',
+        scan_mode: 'auto',
         writable: true,
         import_policy: 'copy',
       }),
@@ -242,10 +247,12 @@ describe('Workbench', () => {
         '/media': {
           path: '/media',
           directories: [{ name: 'books', path: '/media/books' }],
+          files: [],
         },
         '/media/books': {
           path: '/media/books',
           directories: [],
+          files: [],
         },
       },
     });
@@ -272,5 +279,53 @@ describe('Workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(await screen.findByText('Selected path /media/books conflicts with existing library "Papers" (/media/papers).')).toBeInTheDocument();
+  });
+
+  it('queues manual imports for supported files in the current mounted path', async () => {
+    bootstrapWorkbench({
+      libraries: [
+        {
+          id: 'library-1',
+          name: 'Books',
+          type: 'book',
+          path: '/media/books-library',
+          scan_mode: 'manual',
+          writable: true,
+          import_policy: 'copy',
+          created_at: '2026-04-20T00:00:00Z',
+        },
+      ],
+      listings: {
+        '/media/books': {
+          path: '/media/books',
+          directories: [],
+          files: [
+            {
+              name: 'guard.epub',
+              path: '/media/books/guard.epub',
+              size: 128,
+            },
+          ],
+        },
+      },
+    });
+    const importAck: ImportLibraryAck = {
+      status: 'queued',
+      job_id: 'job-import-1',
+      resource_id: 'library-1',
+    };
+    const importLibrary = vi.spyOn(api, 'importLibrary').mockResolvedValue(importAck);
+
+    render(<Workbench />);
+
+    const importButton = await screen.findByRole('button', { name: 'Import guard.epub' });
+    fireEvent.click(importButton);
+
+    await waitFor(() =>
+      expect(importLibrary).toHaveBeenCalledWith('library-1', {
+        source_path: '/media/books/guard.epub',
+      }),
+    );
+    expect(await screen.findByText('Queued import for guard.epub (job-import-1).')).toBeInTheDocument();
   });
 });

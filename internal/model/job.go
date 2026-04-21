@@ -7,6 +7,7 @@ type JobStatus string
 
 const (
 	JobTypeScan            JobType = "scan"
+	JobTypeManualImport    JobType = "manual_import"
 	JobTypeMetadataRefresh JobType = "metadata_refresh"
 
 	JobStatusQueued    JobStatus = "queued"

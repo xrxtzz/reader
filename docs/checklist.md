@@ -85,7 +85,7 @@
 |---|---|---:|---|
 | [x] | 用户可以创建书籍 / 漫画 / 论文三类内容库 | E2 | 已支持 |
 | [x] | 用户可以查看内容库列表 | E1 | 已支持 |
-| [x] | 用户可以修改内容库基础配置 | E2 | Web Workbench 已补回 name / path / writable / import policy 编辑 |
+| [x] | 用户可以修改内容库基础配置 | E2 | Web Workbench 已补回 name / path / scan mode / writable / import policy 编辑 |
 | [x] | 用户可以删除内容库 | E1 | 已支持 |
 | [x] | 用户可以声明内容库是否允许写入 | E1 | writable 已接入 |
 | [x] | 用户可以声明导入策略 | E1 | import policy 已接入 |
@@ -108,10 +108,10 @@
 | [x] | 用户可以手动触发扫描 | E1 | 已实现 |
 | [x] | 手动扫描会生成 job 记录 | E1 | 已实现 |
 | [x] | 系统可以定期自动扫描 | E2 | 已实现 |
-| [-] | 系统可以监听文件变更并重扫 | E2 | 已有基础 watcher，但仍偏 root-level / best-effort |
+| [-] | 系统可以监听文件变更并重扫 | E2 | 现已支持递归 watcher，并会对 `create/write/remove/rename` 触发 `auto` library 重扫，删除内容也会从 catalog 中清理；但仍依赖底层文件系统事件能力，upload/staging 和更细粒度的局部刷新仍未实现 |
 | [x] | 自动扫描和 watcher 重扫也会留下 job 记录 | E2 | 周期性自动扫描和 watcher 触发的重扫都已统一进入 scan jobs |
 | [ ] | 用户可以直接上传文件进入系统 | E5 | 未实现 |
-| [ ] | 用户可以在服务端侧执行手动导入 | E5 | 未实现 |
+| [-] | 用户可以在服务端侧执行手动导入 | E5 | Workbench 已支持把 mounted source 下的文件或漫画目录导入到目标 library，并按 library import policy 生成 `manual_import` job；upload/staging/quarantine 和更完整的 intake UX 仍未实现 |
 | [ ] | 扫描、上传、导入会收敛成统一 intake pipeline | E8 | 未实现 |
 | [ ] | 系统能按内容 fingerprint 处理重复内容与冲突 | E3 | 未实现 |
 | [ ] | 系统能正确处理文件重命名、移动和删除后的重扫结果 | E3 | 未实现 |
@@ -157,7 +157,7 @@
 | [x] | 自动扫描任务会留下 job 记录 | E2 | 已实现 |
 | [x] | watcher 触发的重扫会留下 job 记录 | E2 | 已实现 |
 | [x] | 元数据刷新会留下 job 记录 | E3 | 书籍 / 漫画 / 论文的手动 metadata refresh 已统一进入 jobs |
-| [ ] | 上传 / 导入会留下 job 记录 | E3 | 未实现 |
+| [-] | 上传 / 导入会留下 job 记录 | E3 | `manual_import` 已接入 jobs；upload 仍未实现 |
 | [ ] | 全文提取和缩略图生成会留下 job 记录 | E3 | 未实现 |
 | [ ] | 任务可以表达更细的 stage / progress 信息 | E3 | 未实现 |
 | [ ] | 用户可以重试、取消或查看失败原因 | E3 | 未实现 |
@@ -226,7 +226,7 @@
 | [x] | 管理员可以看到扫描状态 | E2 | Workbench 已直接展示 jobs |
 | [x] | 管理员可以看到挂载目录健康状态 | E2 | Workbench 已展示 available / missing / invalid / inaccessible 和错误详情 |
 | [ ] | 管理员可以看到失败文件和隔离区状态 | E3 | 未实现 |
-| [ ] | 管理员可以看到上传 / 导入 / processing 状态 | E3 | 未实现 |
+| [-] | 管理员可以看到上传 / 导入 / processing 状态 | E3 | Workbench 已能看到 `manual_import` jobs；upload 和 processing 仍未接入 |
 
 ### 3.13 External Client Access
 

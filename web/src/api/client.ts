@@ -120,8 +120,9 @@ export function clearTokens() {
 
 export type LibraryType = 'book' | 'manga' | 'paper';
 export type ImportPolicy = 'reference' | 'copy' | 'move' | 'hardlink';
+export type ScanMode = 'auto' | 'manual';
 export type UserRole = 'admin' | 'user';
-export type JobType = 'scan' | 'metadata_refresh';
+export type JobType = 'scan' | 'manual_import' | 'metadata_refresh';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
 export type SearchResultType = 'book' | 'manga' | 'paper';
 export type LibrarySourceStatus = 'available' | 'missing' | 'invalid' | 'inaccessible';
@@ -132,7 +133,7 @@ export interface Library {
   name: string;
   type: LibraryType;
   path: string;
-  scan_mode: string;
+  scan_mode: ScanMode;
   writable: boolean;
   import_policy: ImportPolicy;
   created_at: string;
@@ -165,6 +166,11 @@ export interface LibraryDirectoryListing {
     name: string;
     path: string;
   }>;
+  files: Array<{
+    name: string;
+    path: string;
+    size: number;
+  }>;
 }
 
 export interface Job {
@@ -187,6 +193,10 @@ export interface JobAck {
 }
 
 export interface ScanLibraryAck extends JobAck {
+  resource_id: string;
+}
+
+export interface ImportLibraryAck extends JobAck {
   resource_id: string;
 }
 
@@ -312,13 +322,15 @@ export const api = {
   getLibrarySources: () => request<LibrarySource[]>('/libraries/sources'),
   getLibraryDirectories: (path: string) =>
     request<LibraryDirectoryListing>(`/libraries/directories?path=${encodeURIComponent(path)}`),
-  createLibrary: (data: { name: string; type: LibraryType; path: string; writable?: boolean; import_policy?: ImportPolicy }) =>
+  createLibrary: (data: { name: string; type: LibraryType; path: string; scan_mode?: ScanMode; writable?: boolean; import_policy?: ImportPolicy }) =>
     request<Library>('/libraries', { method: 'POST', body: JSON.stringify(data) }),
-  updateLibrary: (id: string, data: { name?: string; path?: string; writable?: boolean; import_policy?: ImportPolicy }) =>
+  updateLibrary: (id: string, data: { name?: string; path?: string; scan_mode?: ScanMode; writable?: boolean; import_policy?: ImportPolicy }) =>
     request<Library>(`/libraries/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteLibrary: (id: string) => request<void>(`/libraries/${id}`, { method: 'DELETE' }),
   scanLibrary: (id: string) =>
     request<ScanLibraryAck>(`/libraries/${id}/scan`, { method: 'POST' }),
+  importLibrary: (id: string, data: { source_path: string }) =>
+    request<ImportLibraryAck>(`/libraries/${id}/import`, { method: 'POST', body: JSON.stringify(data) }),
 
   getJobs: (params?: { type?: JobType; status?: JobStatus; libraryId?: string; resourceId?: string }) => {
     const qs = new URLSearchParams();

@@ -82,6 +82,7 @@ func (s *Scanner) ScanLibrary(lib model.Library) error {
 
 func (s *Scanner) scanBooks(lib model.Library) error {
 	var count int
+	seenPaths := make(map[string]struct{})
 	err := filepath.WalkDir(lib.Path, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // skip inaccessible files
@@ -96,22 +97,36 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 			return nil
 		}
 
-		// Check if already exists
-		var exists bool
-		s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM books WHERE file_path = ?)", path).Scan(&exists)
-		if exists {
-			return nil
-		}
-
 		info, err := d.Info()
 		if err != nil {
 			return nil
 		}
+		seenPaths[path] = struct{}{}
 
 		hash, err := fileHash(path)
 		if err != nil {
 			s.log.Warn("hash failed", "path", path, "error", err)
 			hash = ""
+		}
+
+		var existingID string
+		var existingSize int64
+		var existingHash string
+		err = s.db.QueryRow(
+			"SELECT id, COALESCE(file_size, 0), COALESCE(file_hash, '') FROM books WHERE file_path = ?",
+			path,
+		).Scan(&existingID, &existingSize, &existingHash)
+		if err == nil {
+			if existingSize != info.Size() || existingHash != hash {
+				_, _ = s.db.Exec(
+					"UPDATE books SET file_size = ?, file_hash = ?, updated_at = ? WHERE id = ?",
+					info.Size(), hash, db.Now(), existingID,
+				)
+			}
+			return nil
+		}
+		if err != nil && err != sql.ErrNoRows {
+			return nil
 		}
 
 		title := strings.TrimSuffix(filepath.Base(path), ext)
@@ -166,6 +181,9 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 		return nil
 	})
 
+	if cleanupErr := s.cleanupMissingBooks(lib.ID, seenPaths); cleanupErr != nil && err == nil {
+		err = cleanupErr
+	}
 	s.log.Info("book scan done", "new_books", count)
 	return err
 }
@@ -200,6 +218,8 @@ func (s *Scanner) scanManga(lib model.Library) error {
 	}
 
 	var seriesCount, chapterCount int
+	seenSeriesIDs := make(map[string]struct{})
+	seenChapterPaths := make(map[string]struct{})
 
 	for _, entry := range entries {
 		if !entry.IsDir() {
@@ -236,6 +256,7 @@ func (s *Scanner) scanManga(lib model.Library) error {
 		} else if err != nil {
 			continue
 		}
+		seenSeriesIDs[seriesID] = struct{}{}
 
 		// Scan chapters inside series directory
 		chapterEntries, err := os.ReadDir(seriesPath)
@@ -264,18 +285,32 @@ func (s *Scanner) scanManga(lib model.Library) error {
 				sourceType = "zip"
 				// Count pages later on first read
 			}
-
-			// Check if chapter already exists
-			var exists bool
-			s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM manga_chapters WHERE source_path = ?)", chapterPath).Scan(&exists)
-			if exists {
-				continue
-			}
+			seenChapterPaths[chapterPath] = struct{}{}
 
 			chapterNum := extractNumber(ce.Name())
 			var fileSize int64
 			if info, err := ce.Info(); err == nil {
 				fileSize = info.Size()
+			}
+
+			var existingID string
+			var existingPages int
+			var existingSize int64
+			err = s.db.QueryRow(
+				"SELECT id, COALESCE(page_count, 0), COALESCE(file_size, 0) FROM manga_chapters WHERE source_path = ?",
+				chapterPath,
+			).Scan(&existingID, &existingPages, &existingSize)
+			if err == nil {
+				if existingPages != pageCount || existingSize != fileSize {
+					_, _ = s.db.Exec(
+						"UPDATE manga_chapters SET title = ?, chapter_number = ?, page_count = ?, file_size = ?, sort_order = ? WHERE id = ?",
+						ce.Name(), chapterNum, pageCount, fileSize, int(chapterNum*1000), existingID,
+					)
+				}
+				continue
+			}
+			if err != nil && err != sql.ErrNoRows {
+				continue
 			}
 
 			chapterID := uuid.New().String()
@@ -298,6 +333,9 @@ func (s *Scanner) scanManga(lib model.Library) error {
 		}
 	}
 
+	if cleanupErr := s.cleanupMissingManga(lib.ID, seenSeriesIDs, seenChapterPaths); cleanupErr != nil {
+		return cleanupErr
+	}
 	s.log.Info("manga scan done", "new_series", seriesCount, "new_chapters", chapterCount)
 	return nil
 }
@@ -331,6 +369,7 @@ func (s *Scanner) fetchMangaMetadataAsync(seriesID, title string) {
 
 func (s *Scanner) scanPapers(lib model.Library) error {
 	var count int
+	seenPaths := make(map[string]struct{})
 	err := filepath.WalkDir(lib.Path, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
@@ -341,20 +380,35 @@ func (s *Scanner) scanPapers(lib model.Library) error {
 			return nil
 		}
 
-		var exists bool
-		s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM papers WHERE file_path = ?)", path).Scan(&exists)
-		if exists {
-			return nil
-		}
-
 		info, err := d.Info()
 		if err != nil {
 			return nil
 		}
+		seenPaths[path] = struct{}{}
 
 		hash, err := fileHash(path)
 		if err != nil {
 			hash = ""
+		}
+
+		var existingID string
+		var existingSize int64
+		var existingHash string
+		err = s.db.QueryRow(
+			"SELECT id, COALESCE(file_size, 0), COALESCE(file_hash, '') FROM papers WHERE file_path = ?",
+			path,
+		).Scan(&existingID, &existingSize, &existingHash)
+		if err == nil {
+			if existingSize != info.Size() || existingHash != hash {
+				_, _ = s.db.Exec(
+					"UPDATE papers SET file_size = ?, file_hash = ?, updated_at = ? WHERE id = ?",
+					info.Size(), hash, db.Now(), existingID,
+				)
+			}
+			return nil
+		}
+		if err != nil && err != sql.ErrNoRows {
+			return nil
 		}
 
 		title := strings.TrimSuffix(filepath.Base(path), ext)
@@ -389,8 +443,135 @@ func (s *Scanner) scanPapers(lib model.Library) error {
 		return nil
 	})
 
+	if cleanupErr := s.cleanupMissingPapers(lib.ID, seenPaths); cleanupErr != nil && err == nil {
+		err = cleanupErr
+	}
 	s.log.Info("paper scan done", "new_papers", count)
 	return err
+}
+
+func (s *Scanner) cleanupMissingBooks(libraryID string, seenPaths map[string]struct{}) error {
+	rows, err := s.db.Query("SELECT id, file_path FROM books WHERE library_id = ?", libraryID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id, filePath string
+		if err := rows.Scan(&id, &filePath); err != nil {
+			return err
+		}
+		if _, ok := seenPaths[filePath]; ok {
+			continue
+		}
+		if _, err := s.db.Exec("DELETE FROM books WHERE id = ?", id); err != nil {
+			return err
+		}
+		s.purgeContentState("book", id)
+		if s.search != nil {
+			_ = s.search.DeleteDoc(search.DocTypeBook, id)
+		}
+	}
+
+	return rows.Err()
+}
+
+func (s *Scanner) cleanupMissingPapers(libraryID string, seenPaths map[string]struct{}) error {
+	rows, err := s.db.Query("SELECT id, file_path FROM papers WHERE library_id = ?", libraryID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id, filePath string
+		if err := rows.Scan(&id, &filePath); err != nil {
+			return err
+		}
+		if _, ok := seenPaths[filePath]; ok {
+			continue
+		}
+		if _, err := s.db.Exec("DELETE FROM papers WHERE id = ?", id); err != nil {
+			return err
+		}
+		s.purgeContentState("paper", id)
+		if s.search != nil {
+			_ = s.search.DeleteDoc(search.DocTypePaper, id)
+		}
+	}
+
+	return rows.Err()
+}
+
+func (s *Scanner) cleanupMissingManga(libraryID string, seenSeriesIDs, seenChapterPaths map[string]struct{}) error {
+	chapterRows, err := s.db.Query(
+		`SELECT c.id, c.source_path
+		 FROM manga_chapters c
+		 JOIN manga_series s ON s.id = c.series_id
+		 WHERE s.library_id = ?`,
+		libraryID,
+	)
+	if err != nil {
+		return err
+	}
+	defer chapterRows.Close()
+
+	for chapterRows.Next() {
+		var id, sourcePath string
+		if err := chapterRows.Scan(&id, &sourcePath); err != nil {
+			return err
+		}
+		if _, ok := seenChapterPaths[sourcePath]; ok {
+			continue
+		}
+		if _, err := s.db.Exec("DELETE FROM manga_chapters WHERE id = ?", id); err != nil {
+			return err
+		}
+	}
+	if err := chapterRows.Err(); err != nil {
+		return err
+	}
+
+	seriesRows, err := s.db.Query(
+		`SELECT s.id, COUNT(c.id)
+		 FROM manga_series s
+		 LEFT JOIN manga_chapters c ON c.series_id = s.id
+		 WHERE s.library_id = ?
+		 GROUP BY s.id`,
+		libraryID,
+	)
+	if err != nil {
+		return err
+	}
+	defer seriesRows.Close()
+
+	for seriesRows.Next() {
+		var id string
+		var chapterCount int
+		if err := seriesRows.Scan(&id, &chapterCount); err != nil {
+			return err
+		}
+		_, exists := seenSeriesIDs[id]
+		if exists && chapterCount > 0 {
+			continue
+		}
+		if _, err := s.db.Exec("DELETE FROM manga_series WHERE id = ?", id); err != nil {
+			return err
+		}
+		s.purgeContentState("manga", id)
+		if s.search != nil {
+			_ = s.search.DeleteDoc(search.DocTypeManga, id)
+		}
+	}
+
+	return seriesRows.Err()
+}
+
+func (s *Scanner) purgeContentState(contentType, contentID string) {
+	_, _ = s.db.Exec("DELETE FROM reading_progress WHERE content_type = ? AND content_id = ?", contentType, contentID)
+	_, _ = s.db.Exec("DELETE FROM bookmarks WHERE content_type = ? AND content_id = ?", contentType, contentID)
+	_, _ = s.db.Exec("DELETE FROM shelf_items WHERE content_type = ? AND content_id = ?", contentType, contentID)
 }
 
 func (s *Scanner) fetchPaperMetadataAsync(paperID, doi, title string) {

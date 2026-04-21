@@ -4,6 +4,7 @@ import "github.com/xrxtzz/reader/internal/db"
 
 type LibraryType string
 type ImportPolicy string
+type ScanMode string
 
 const (
 	LibraryTypeBook  LibraryType  = "book"
@@ -13,6 +14,8 @@ const (
 	ImportCopy       ImportPolicy = "copy"
 	ImportMove       ImportPolicy = "move"
 	ImportHardlink   ImportPolicy = "hardlink"
+	ScanModeAuto     ScanMode     = "auto"
+	ScanModeManual   ScanMode     = "manual"
 )
 
 type Library struct {
@@ -29,6 +32,15 @@ type Library struct {
 func ValidImportPolicy(policy ImportPolicy) bool {
 	switch policy {
 	case ImportReference, ImportCopy, ImportMove, ImportHardlink:
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidScanMode(mode ScanMode) bool {
+	switch mode {
+	case ScanModeAuto, ScanModeManual:
 		return true
 	default:
 		return false

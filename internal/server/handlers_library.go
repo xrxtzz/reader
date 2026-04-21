@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/xrxtzz/reader/internal/auth"
 	"github.com/xrxtzz/reader/internal/db"
+	"github.com/xrxtzz/reader/internal/intake"
 	"github.com/xrxtzz/reader/internal/model"
 	"github.com/xrxtzz/reader/internal/storage"
 )
@@ -19,6 +21,7 @@ type createLibraryRequest struct {
 	Name         string             `json:"name"`
 	Type         model.LibraryType  `json:"type"`
 	Path         string             `json:"path"`
+	ScanMode     model.ScanMode     `json:"scan_mode"`
 	Writable     bool               `json:"writable"`
 	ImportPolicy model.ImportPolicy `json:"import_policy"`
 }
@@ -26,8 +29,13 @@ type createLibraryRequest struct {
 type updateLibraryRequest struct {
 	Name         *string             `json:"name"`
 	Path         *string             `json:"path"`
+	ScanMode     *model.ScanMode     `json:"scan_mode"`
 	Writable     *bool               `json:"writable"`
 	ImportPolicy *model.ImportPolicy `json:"import_policy"`
+}
+
+type importLibraryRequest struct {
+	SourcePath string `json:"source_path"`
 }
 
 type librarySourceResponse struct {
@@ -42,11 +50,18 @@ type librarySourceResponse struct {
 type libraryDirectoryResponse struct {
 	Path        string                  `json:"path"`
 	Directories []libraryDirectoryEntry `json:"directories"`
+	Files       []libraryFileEntry      `json:"files"`
 }
 
 type libraryDirectoryEntry struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+}
+
+type libraryFileEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
 }
 
 type libraryPathConflictResponse struct {
@@ -134,22 +149,37 @@ func (s *Server) handleListLibraryDirectories(w http.ResponseWriter, r *http.Req
 	}
 
 	directories := make([]libraryDirectoryEntry, 0)
+	files := make([]libraryFileEntry, 0)
 	for _, entry := range entries {
-		if !entry.IsDir() {
+		if entry.IsDir() {
+			directories = append(directories, libraryDirectoryEntry{
+				Name: entry.Name(),
+				Path: filepath.Join(path, entry.Name()),
+			})
 			continue
 		}
-		directories = append(directories, libraryDirectoryEntry{
+
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, libraryFileEntry{
 			Name: entry.Name(),
 			Path: filepath.Join(path, entry.Name()),
+			Size: info.Size(),
 		})
 	}
 	sort.Slice(directories, func(i, j int) bool {
 		return directories[i].Name < directories[j].Name
 	})
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].Name < files[j].Name
+	})
 
 	writeJSON(w, http.StatusOK, libraryDirectoryResponse{
 		Path:        path,
 		Directories: directories,
+		Files:       files,
 	})
 }
 
@@ -172,6 +202,13 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Type != model.LibraryTypeBook && req.Type != model.LibraryTypeManga && req.Type != model.LibraryTypePaper {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"type must be book, manga, or paper"})
+		return
+	}
+	if req.ScanMode == "" {
+		req.ScanMode = model.ScanModeAuto
+	}
+	if !model.ValidScanMode(req.ScanMode) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid scan_mode"})
 		return
 	}
 
@@ -213,7 +250,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		Name:         req.Name,
 		Type:         req.Type,
 		Path:         validatedPath,
-		ScanMode:     "auto",
+		ScanMode:     string(req.ScanMode),
 		Writable:     req.Writable,
 		ImportPolicy: req.ImportPolicy,
 		CreatedAt:    db.NowTime(),
@@ -300,6 +337,13 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		current.Path = validatedPath
 	}
+	if req.ScanMode != nil {
+		if !model.ValidScanMode(*req.ScanMode) {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"invalid scan_mode"})
+			return
+		}
+		current.ScanMode = string(*req.ScanMode)
+	}
 	if req.Writable != nil {
 		current.Writable = *req.Writable
 	}
@@ -316,8 +360,8 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := s.db.Exec(
-		"UPDATE libraries SET name = ?, path = ?, writable = ?, import_policy = ? WHERE id = ?",
-		current.Name, current.Path, current.Writable, current.ImportPolicy, id,
+		"UPDATE libraries SET name = ?, path = ?, scan_mode = ?, writable = ?, import_policy = ? WHERE id = ?",
+		current.Name, current.Path, current.ScanMode, current.Writable, current.ImportPolicy, id,
 	)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library"})
@@ -375,6 +419,60 @@ func (s *Server) handleScanLibrary(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue scan"})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, jobAcceptedResponse{
+		Status:     string(model.JobStatusQueued),
+		JobID:      jobID,
+		ResourceID: lib.ID,
+	})
+}
+
+func (s *Server) handleImportLibrary(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+	if s.onScanRequest == nil {
+		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"scan worker not configured"})
+		return
+	}
+
+	lib, err := s.getLibraryByID(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
+		return
+	}
+
+	var req importLibraryRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
+		return
+	}
+
+	plan, err := intake.PrepareManualImport(lib, req.SourcePath, s.mediaRoots)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+
+	if owner, err := s.findLibraryContainingPath(plan.SourcePath, lib.ID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate import source"})
+		return
+	} else if owner != nil {
+		writeJSON(w, http.StatusConflict, errorResponse{
+			Error: fmt.Sprintf("source path is already managed by library %q (%s)", owner.Name, owner.Path),
+		})
+		return
+	}
+
+	jobID, err := s.queueJob(model.JobTypeManualImport, lib.ID, lib.ID, func(jobID string) {
+		s.runImportJob(jobID, plan)
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to queue import"})
 		return
 	}
 
@@ -443,6 +541,36 @@ func (s *Server) findLibraryPathConflict(path string, excludeLibraryID string) (
 	return nil, nil
 }
 
+func (s *Server) findLibraryContainingPath(path string, excludeLibraryID string) (*libraryPathConflict, error) {
+	query := "SELECT id, name, type, path FROM libraries"
+	args := make([]any, 0, 1)
+	if excludeLibraryID != "" {
+		query += " WHERE id != ?"
+		args = append(args, excludeLibraryID)
+	}
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var owner libraryPathConflict
+		if err := rows.Scan(&owner.ID, &owner.Name, &owner.Type, &owner.Path); err != nil {
+			return nil, err
+		}
+		if storage.IsWithinRoot(path, owner.Path) {
+			return &owner, nil
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
 func inspectLibrarySource(root string) librarySourceResponse {
 	source := librarySourceResponse{
 		Path: root,
@@ -478,4 +606,38 @@ func (s *Server) runScanJob(jobID string, lib model.Library) {
 	s.runJob(jobID, func() error {
 		return s.onScanRequest(lib)
 	})
+}
+
+func (s *Server) runImportJob(jobID string, plan intake.ManualImportPlan) {
+	if err := s.setJobState(jobID, model.JobStatusRunning, "Preparing import"); err != nil && s.log != nil {
+		s.log.Error("failed to update import job state", "job_id", jobID, "status", model.JobStatusRunning, "error", err)
+	}
+
+	if err := intake.ExecuteManualImport(plan); err != nil {
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, err.Error()); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed import job state", "job_id", jobID, "error", updateErr)
+		}
+		if s.log != nil {
+			s.log.Error("manual import failed", "job_id", jobID, "library", plan.Library.Name, "source", plan.SourcePath, "error", err)
+		}
+		return
+	}
+
+	if err := s.setJobState(jobID, model.JobStatusRunning, "Scanning imported content"); err != nil && s.log != nil {
+		s.log.Error("failed to update import job message", "job_id", jobID, "error", err)
+	}
+
+	if err := s.onScanRequest(plan.Library); err != nil {
+		if updateErr := s.setJobState(jobID, model.JobStatusFailed, err.Error()); updateErr != nil && s.log != nil {
+			s.log.Error("failed to persist failed import scan state", "job_id", jobID, "error", updateErr)
+		}
+		if s.log != nil {
+			s.log.Error("manual import scan failed", "job_id", jobID, "library", plan.Library.Name, "error", err)
+		}
+		return
+	}
+
+	if err := s.setJobState(jobID, model.JobStatusSucceeded, fmt.Sprintf("Imported %s", filepath.Base(plan.SourcePath))); err != nil && s.log != nil {
+		s.log.Error("failed to persist successful import job state", "job_id", jobID, "error", err)
+	}
 }

@@ -54,6 +54,56 @@ func TestWatcherRescanLibraryContainingQueuesSucceededJob(t *testing.T) {
 	}
 }
 
+func TestWatcherDetectsNestedFileCreateAndQueuesSucceededJob(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+
+	libraryPath := t.TempDir()
+	nestedPath := filepath.Join(libraryPath, "nested", "volume-1")
+	if err := os.MkdirAll(nestedPath, 0o755); err != nil {
+		t.Fatalf("mkdir nested path: %v", err)
+	}
+
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Watched Nested Books",
+		Type:         model.LibraryTypeBook,
+		Path:         libraryPath,
+		ScanMode:     "auto",
+		Writable:     false,
+		ImportPolicy: model.ImportReference,
+	})
+
+	sc := New(database, logger, nil)
+	jobRunner := NewScanJobRunner(database, logger, sc.ScanLibrary)
+	w, err := NewWatcher(database, sc, jobRunner, logger)
+	if err != nil {
+		t.Fatalf("new watcher: %v", err)
+	}
+	defer w.Close()
+
+	w.Start()
+	w.WatchAllLibraries()
+
+	triggerPath := filepath.Join(nestedPath, "opening-watch.epub")
+	if err := os.WriteFile(triggerPath, []byte("watch me"), 0o644); err != nil {
+		t.Fatalf("write nested trigger file: %v", err)
+	}
+
+	jobID, message := waitForScannerLibraryJob(t, database, lib.ID, model.JobStatusSucceeded)
+	if message != "" {
+		t.Fatalf("expected succeeded watcher job %q to have empty message, got %q", jobID, message)
+	}
+
+	var books int
+	if err := database.QueryRow("SELECT COUNT(*) FROM books WHERE library_id = ?", lib.ID).Scan(&books); err != nil {
+		t.Fatalf("count books: %v", err)
+	}
+	if books != 1 {
+		t.Fatalf("expected 1 scanned book, got %d", books)
+	}
+}
+
 func TestWatcherRescanLibraryContainingQueuesFailedJob(t *testing.T) {
 	database := openScannerTestDB(t)
 	logger := newScannerTestLogger()
@@ -82,6 +132,98 @@ func TestWatcherRescanLibraryContainingQueuesFailedJob(t *testing.T) {
 	_, message := waitForScannerLibraryJob(t, database, lib.ID, model.JobStatusFailed)
 	if message == "" {
 		t.Fatal("expected failed watcher job to persist an error message")
+	}
+}
+
+func TestWatcherRescanLibraryContainingSkipsManualLibraries(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+
+	libraryPath := t.TempDir()
+	triggerPath := filepath.Join(libraryPath, "incoming.txt")
+	if err := os.WriteFile(triggerPath, []byte("watch me"), 0o644); err != nil {
+		t.Fatalf("write trigger file: %v", err)
+	}
+
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Manual Books",
+		Type:         model.LibraryTypeBook,
+		Path:         libraryPath,
+		ScanMode:     "manual",
+		Writable:     false,
+		ImportPolicy: model.ImportReference,
+	})
+
+	sc := New(database, logger, nil)
+	jobRunner := NewScanJobRunner(database, logger, sc.ScanLibrary)
+	w := &Watcher{db: database, scanner: sc, jobRunner: jobRunner, log: logger}
+
+	w.rescanLibraryContaining(triggerPath)
+
+	var jobs int
+	if err := database.QueryRow("SELECT COUNT(*) FROM jobs WHERE library_id = ?", lib.ID).Scan(&jobs); err != nil {
+		t.Fatalf("count jobs: %v", err)
+	}
+	if jobs != 0 {
+		t.Fatalf("expected manual library to ignore watcher rescans, got %d jobs", jobs)
+	}
+}
+
+func TestWatcherDeleteEventRemovesMissingBookRecord(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+
+	libraryPath := t.TempDir()
+	triggerPath := filepath.Join(libraryPath, "gone.epub")
+	if err := os.WriteFile(triggerPath, []byte("watch me"), 0o644); err != nil {
+		t.Fatalf("write trigger file: %v", err)
+	}
+
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Delete Watch",
+		Type:         model.LibraryTypeBook,
+		Path:         libraryPath,
+		ScanMode:     "auto",
+		Writable:     false,
+		ImportPolicy: model.ImportReference,
+	})
+
+	sc := New(database, logger, nil)
+	if err := sc.ScanLibrary(lib); err != nil {
+		t.Fatalf("initial scan: %v", err)
+	}
+
+	var books int
+	if err := database.QueryRow("SELECT COUNT(*) FROM books WHERE library_id = ?", lib.ID).Scan(&books); err != nil {
+		t.Fatalf("count books: %v", err)
+	}
+	if books != 1 {
+		t.Fatalf("expected 1 scanned book before delete, got %d", books)
+	}
+
+	jobRunner := NewScanJobRunner(database, logger, sc.ScanLibrary)
+	w, err := NewWatcher(database, sc, jobRunner, logger)
+	if err != nil {
+		t.Fatalf("new watcher: %v", err)
+	}
+	defer w.Close()
+
+	w.Start()
+	w.WatchAllLibraries()
+
+	if err := os.Remove(triggerPath); err != nil {
+		t.Fatalf("remove trigger file: %v", err)
+	}
+
+	waitForScannerLibraryJob(t, database, lib.ID, model.JobStatusSucceeded)
+
+	if err := database.QueryRow("SELECT COUNT(*) FROM books WHERE library_id = ?", lib.ID).Scan(&books); err != nil {
+		t.Fatalf("count books after delete: %v", err)
+	}
+	if books != 0 {
+		t.Fatalf("expected missing book to be removed after watcher rescan, got %d", books)
 	}
 }
 
