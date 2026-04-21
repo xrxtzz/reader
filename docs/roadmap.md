@@ -36,11 +36,13 @@
 
 - auth 与多用户后端
 - 书籍 / 漫画 / 论文扫描
+- mounted source -> library 的手动导入基线
 - EPUB / PDF / TXT / 漫画阅读器
 - metadata refresh 服务
 - shelves、tags、progress、bookmarks
 - search index 与搜索页
-- admin 页面与 OPDS baseline
+- workbench、导入 jobs 与 OPDS baseline
+- `scan_mode=auto/manual` 与 recursive watcher 基线
 
 ### 当前仍然结构性薄弱的部分
 
@@ -51,7 +53,7 @@
 - tags / shelves / bookmarks 在主路径中的接入
 - admin 与 scan state 的表达能力
 - 面向未来独立客户端的接口边界与文档表达
-- 自托管场景下的 storage / mount / upload / import / processing 约定
+- 自托管场景下的 upload / staging / quarantine / fingerprint / processing 约定
 
 ---
 
@@ -132,6 +134,13 @@
 - 约定 library path 使用 container-visible 路径，而不是宿主机随意路径
 - 约定数据库中的内容定位使用 `library + relative path + fingerprint`
 - 为 scan / upload / import / processing 建立统一 job flow
+
+#### 当前进度
+
+- runtime root、media roots、library path 校验已落地
+- server-side manual import 已有第一版闭环
+- `scan_mode=auto/manual` 和 recursive watcher 已落地为 ingest 基线的一部分
+- 但 upload、staging、quarantine、fingerprint conflict 和更细粒度的 processing 仍未完成
 
 #### 退出条件
 
@@ -248,6 +257,11 @@
 - 建立后台任务模型和失败反馈
 - 展示上传 / 导入 / processing 的进度与结果
 - 提供路径校验、挂载检查、隔离区入口
+
+#### 当前进度
+
+- workbench 已能表达 mounted roots、library config、manual import 和 jobs
+- 但它还不是完整运维工作台：scan state 细节、失败文件、retry/cancel、upload/processing 仍未接入
 
 #### 退出条件
 

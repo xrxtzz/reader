@@ -121,7 +121,8 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 
 - Go 后端，涵盖 auth、扫描、metadata、search、progress、tags、shelves、OPDS baseline
 - React Web reference client 已重置为更干净的基线，当前覆盖登录、dashboard、collections、detail、search、workbench
-- 自托管 runtime 语义已落到代码，包括 runtime root、media roots、目录选择和 scan jobs
+- 自托管 runtime 语义已落到代码，包括 runtime root、media roots、目录选择、manual import、scan jobs 和 `scan_mode=auto/manual`
+- watcher 已有第一版 real-time monitoring 基线：递归 watch `auto` library，并对 create/write/remove/rename 触发重扫
 - 书籍、漫画、论文已经有统一方向上的 browse / detail 基线，但距离完整阅读体验还很远
 
 当前最主要的问题不是“功能还没做”，而是“产品形态还没稳定”：
@@ -130,7 +131,8 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 - 书籍与论文 detail 已补上，但 browse -> detail -> read 还没有彻底闭环
 - 阅读 continuity、organization、metadata editing、library permissions 等能力仍未重新嵌回新壳
 - search 仍然受限于当前后端 summary schema 过薄的问题
-- workbench 已能表达 mounted roots、libraries 和 jobs，但离成熟运维工作台还有距离
+- workbench 已能表达 mounted roots、libraries、`scan_mode`、manual import 和 jobs，但离成熟运维工作台还有距离
+- upload / staging / quarantine / fingerprint conflict / processing 仍然没有成为稳定的一阶产品能力
 - 当前仓库里大量旧前端实现已经被移除，这是一种刻意的收敛，而不是功能完成
 
 结论很明确：
