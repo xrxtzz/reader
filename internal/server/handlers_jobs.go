@@ -230,8 +230,30 @@ func (s *Server) runJob(jobID string, running model.JobRuntimeDetails, success m
 func (s *Server) setJobState(jobID string, status model.JobStatus, runtime model.JobRuntimeDetails) error {
 	runtime.Progress = model.NormalizeJobProgress(runtime.Progress)
 	_, err := s.db.Exec(
-		"UPDATE jobs SET status = ?, stage = ?, progress = ?, quarantine_path = CASE WHEN ? != '' THEN ? ELSE quarantine_path END, message = ?, error_code = ?, updated_at = ? WHERE id = ?",
-		status, runtime.Stage, runtime.Progress, runtime.QuarantinePath, runtime.QuarantinePath, runtime.Message, runtime.ErrorCode, db.Now(), jobID,
+		`UPDATE jobs
+		 SET status = ?,
+		     stage = ?,
+		     progress = ?,
+		     source_path = CASE WHEN ? != '' THEN ? ELSE source_path END,
+		     target_path = CASE WHEN ? != '' THEN ? ELSE target_path END,
+		     quarantine_path = CASE WHEN ? != '' THEN ? ELSE quarantine_path END,
+		     message = ?,
+		     error_code = ?,
+		     updated_at = ?
+		 WHERE id = ?`,
+		status,
+		runtime.Stage,
+		runtime.Progress,
+		runtime.SourcePath,
+		runtime.SourcePath,
+		runtime.TargetPath,
+		runtime.TargetPath,
+		runtime.QuarantinePath,
+		runtime.QuarantinePath,
+		runtime.Message,
+		runtime.ErrorCode,
+		db.Now(),
+		jobID,
 	)
 	return err
 }

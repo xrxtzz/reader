@@ -60,7 +60,7 @@ func (w *Watcher) Start() {
 }
 
 func (w *Watcher) WatchAllLibraries() {
-	rows, err := w.db.Query("SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries")
+	rows, err := w.db.Query("SELECT " + model.LibrarySelectColumns + " FROM libraries")
 	if err != nil {
 		w.log.Error("watcher: failed to list libraries", "error", err)
 		return
@@ -68,8 +68,8 @@ func (w *Watcher) WatchAllLibraries() {
 	defer rows.Close()
 
 	for rows.Next() {
-		var lib model.Library
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
+		lib, err := model.ScanLibraryRow(rows)
+		if err != nil {
 			continue
 		}
 		if lib.ScanMode != "auto" {
@@ -157,15 +157,15 @@ func (w *Watcher) queueLibraryRescan(lib model.Library, filePath string) {
 }
 
 func (w *Watcher) findLibraryContaining(filePath string) (*model.Library, error) {
-	rows, err := w.db.Query("SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries")
+	rows, err := w.db.Query("SELECT " + model.LibrarySelectColumns + " FROM libraries")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var lib model.Library
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
+		lib, err := model.ScanLibraryRow(rows)
+		if err != nil {
 			continue
 		}
 		if lib.ScanMode != "auto" {

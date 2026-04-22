@@ -168,6 +168,11 @@
 运维扩展语义：
 
 - `path`
+- `writable`
+- `import_policy`
+- `metadata_auto_fetch`
+- `metadata_provider_order`
+- `image_provider_order`
 - scan status
 - item count
 - last scan time
@@ -332,8 +337,8 @@
 - normalize / derivative / indexing job
 - metadata refresh request / job
 
-当前实现已经有一层基础 job 模型，覆盖手动 scan、自动 scan / watcher rescan、upload、manual import 和手动 metadata refresh，并开始补 stage / progress / source / target runtime。
-上传已并入 Workbench + jobs 的第一版 operations 视图，但派生处理和更复杂 intake 仍未完全收敛。
+当前实现已经有一层基础 job 模型，覆盖手动 scan、自动 scan / watcher rescan、upload、manual import、手动 metadata refresh，以及 `thumbnail` / `text_extract` processing job，并补了 stage / progress / source / target runtime。
+Workbench 现已把 ingest / processing 分开展示；更复杂 intake、cancel 和派生资源清理策略仍未完全收敛。
 
 ---
 
@@ -790,11 +795,17 @@
 当前实现还会返回：
 
 - `path`
+- `writable`
+- `import_policy`
+- `metadata_auto_fetch`
+- `metadata_provider_order`
+- `image_provider_order`
 
 约束：
 
 - `path` 属于运维信息，不应成为普通客户端依赖字段
 - 非 admin 客户端不应以 `path` 作为任何功能前提
+- `metadata_provider_order` 与 `image_provider_order` 属于 library-admin / ops 语义，不应被普通阅读客户端误当成必需字段
 
 #### ScanRequestAck
 

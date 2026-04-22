@@ -193,6 +193,9 @@ describe('api client', () => {
           scan_mode: 'manual',
           writable: true,
           import_policy: 'copy',
+          metadata_auto_fetch: true,
+          metadata_provider_order: ['google_books', 'open_library'],
+          image_provider_order: ['google_books', 'open_library'],
           created_at: '2026-04-20T00:00:00Z',
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -207,6 +210,9 @@ describe('api client', () => {
       scan_mode: 'manual',
       writable: true,
       import_policy: 'copy',
+      metadata_auto_fetch: true,
+      metadata_provider_order: ['google_books', 'open_library'],
+      image_provider_order: ['google_books', 'open_library'],
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -219,11 +225,41 @@ describe('api client', () => {
         scan_mode: 'manual',
         writable: true,
         import_policy: 'copy',
+        metadata_auto_fetch: true,
+        metadata_provider_order: ['google_books', 'open_library'],
+        image_provider_order: ['google_books', 'open_library'],
       }),
     });
     expect(library.name).toBe('Books Revised');
     expect(library.import_policy).toBe('copy');
     expect(library.scan_mode).toBe('manual');
+  });
+
+  it('fetches metadata provider catalog through the dedicated endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          auto_fetch_default: true,
+          libraries: [
+            {
+              type: 'book',
+              metadata_downloaders: [{ name: 'google_books', label: 'Google Books' }],
+              image_fetchers: [{ name: 'google_books', label: 'Google Books' }],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const catalog = await api.getMetadataProviders();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/metadata/providers');
+    expect(catalog.auto_fetch_default).toBe(true);
+    expect(catalog.libraries[0]?.metadata_downloaders[0]?.name).toBe('google_books');
   });
 
   it('posts manual import requests to the library import endpoint', async () => {

@@ -191,6 +191,50 @@ func (s *Server) retryJob(job model.Job) (string, string, error) {
 		}
 		jobID, err := s.queueMetadataRefreshJob(lib, job.ResourceID, options)
 		return jobID, job.ResourceID, err
+	case model.JobTypeThumbnail:
+		lib, err := s.getLibraryByID(job.LibraryID)
+		if err != nil {
+			return "", "", fmt.Errorf("library not found")
+		}
+		switch lib.Type {
+		case model.LibraryTypeBook:
+			record, err := s.loadBookProcessingRecord(job.ResourceID)
+			if err != nil {
+				return "", "", fmt.Errorf("book not found")
+			}
+			jobID, err := s.queueBookThumbnailJob(lib, record, job.SourceType, options)
+			return jobID, record.ID, err
+		case model.LibraryTypePaper:
+			record, err := s.loadPaperProcessingRecord(job.ResourceID)
+			if err != nil {
+				return "", "", fmt.Errorf("paper not found")
+			}
+			jobID, err := s.queuePaperThumbnailJob(lib, record, job.SourceType, options)
+			return jobID, record.ID, err
+		case model.LibraryTypeManga:
+			record, err := s.loadMangaProcessingRecord(job.ResourceID)
+			if err != nil {
+				return "", "", fmt.Errorf("manga series not found")
+			}
+			jobID, err := s.queueMangaThumbnailJob(lib, record, job.SourceType, options)
+			return jobID, record.ID, err
+		default:
+			return "", "", fmt.Errorf("thumbnail retry is not supported for %s libraries", lib.Type)
+		}
+	case model.JobTypeTextExtract:
+		lib, err := s.getLibraryByID(job.LibraryID)
+		if err != nil {
+			return "", "", fmt.Errorf("library not found")
+		}
+		if lib.Type != model.LibraryTypeBook {
+			return "", "", fmt.Errorf("text extraction retry is only supported for book libraries")
+		}
+		record, err := s.loadBookProcessingRecord(job.ResourceID)
+		if err != nil {
+			return "", "", fmt.Errorf("book not found")
+		}
+		jobID, err := s.queueBookTextExtractJob(lib, record, job.SourceType, options)
+		return jobID, record.ID, err
 	default:
 		return "", "", fmt.Errorf("retry is not supported for %s jobs", job.Type)
 	}

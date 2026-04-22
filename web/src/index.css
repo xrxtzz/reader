@@ -341,8 +341,28 @@ img {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.workbench-stats-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .two-column-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.workbench-primary-grid,
+.workbench-secondary-grid {
+  display: grid;
+  gap: 1rem;
+}
+
+.workbench-primary-grid {
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  align-items: start;
+}
+
+.workbench-secondary-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
 }
 
 .two-column-grid-wide {
@@ -1118,10 +1138,25 @@ img {
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
 }
 
+.source-card {
+  align-content: start;
+}
+
+.source-card-path,
+.workbench-library-path {
+  overflow-wrap: anywhere;
+  font-size: 0.88rem;
+}
+
 .directory-browser {
   display: grid;
   gap: 0.75rem;
   margin-top: 1rem;
+}
+
+.directory-browser-section {
+  display: grid;
+  gap: 0.55rem;
 }
 
 .directory-current {
@@ -1238,6 +1273,149 @@ img {
   height: 1rem;
 }
 
+.provider-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.provider-summary-card {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: rgba(245, 248, 251, 0.88);
+}
+
+.provider-summary-copy {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.provider-summary-title,
+.provider-summary-line {
+  margin: 0;
+}
+
+.provider-summary-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.provider-summary-line {
+  color: var(--text-secondary);
+}
+
+.provider-editor {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.provider-editor-header {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.provider-editor-header h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.provider-editor-header p {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.provider-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.provider-row.is-enabled {
+  border-color: rgba(33, 76, 122, 0.24);
+  background: rgba(241, 247, 252, 0.9);
+}
+
+.provider-toggle {
+  grid-column: auto;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.workbench-library-list {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.workbench-library-card {
+  display: grid;
+  gap: 0.85rem;
+  padding: 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.workbench-library-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.workbench-library-copy {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.workbench-library-copy h3,
+.workbench-library-provider-summary p {
+  margin: 0;
+}
+
+.workbench-library-meta,
+.workbench-library-actions {
+  display: flex;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.workbench-library-actions {
+  justify-content: flex-end;
+}
+
+.workbench-library-provider-summary {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.workbench-library-provider-summary strong {
+  display: inline-block;
+  min-width: 5rem;
+  color: var(--text-primary);
+  font-size: 0.92rem;
+}
+
+.workbench-library-provider-summary span {
+  color: var(--text-secondary);
+}
+
 .button {
   min-height: 2.9rem;
   display: inline-flex;
@@ -1349,7 +1527,10 @@ img {
   .detail-grid-wide,
   .two-column-grid,
   .metrics-grid,
+  .workbench-primary-grid,
+  .workbench-secondary-grid,
   .form-grid,
+  .provider-config-grid,
   .detail-hero {
     grid-template-columns: 1fr;
   }
@@ -1400,7 +1581,9 @@ img {
   .reader-topbar-group,
   .page-header,
   .panel-header,
-  .list-row {
+  .list-row,
+  .provider-summary-card,
+  .workbench-library-head {
     align-items: flex-start;
   }
 
@@ -1411,9 +1594,12 @@ img {
   .reader-topbar-group,
   .reader-navigation-cluster,
   .list-row,
+  .provider-summary-card,
+  .workbench-library-head,
   .page-header,
   .panel-header,
   .row-meta,
+  .workbench-library-actions,
   .search-form,
   .toolbar-form {
     flex-direction: column;

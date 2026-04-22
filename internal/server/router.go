@@ -16,25 +16,28 @@ import (
 )
 
 type Server struct {
-	db            *sql.DB
-	auth          *auth.Service
-	router        chi.Router
-	searchIndex   *search.Index
-	metadata      *metadata.Service
-	log           *slog.Logger
-	runtimeRoot   string
-	mediaRoots    []string
-	onScanRequest func(model.Library) error
+	db                       *sql.DB
+	auth                     *auth.Service
+	router                   chi.Router
+	searchIndex              *search.Index
+	metadata                 *metadata.Service
+	log                      *slog.Logger
+	runtimeRoot              string
+	thumbnailRoot            string
+	mediaRoots               []string
+	metadataAutoFetchDefault bool
+	onScanRequest            func(model.Library) error
 }
 
 func New(db *sql.DB, authService *auth.Service, searchIdx *search.Index, metaSvc *metadata.Service) *Server {
 	s := &Server{
-		db:          db,
-		auth:        authService,
-		searchIndex: searchIdx,
-		metadata:    metaSvc,
-		log:         slog.Default(),
-		runtimeRoot: storage.RuntimeRoot(""),
+		db:            db,
+		auth:          authService,
+		searchIndex:   searchIdx,
+		metadata:      metaSvc,
+		log:           slog.Default(),
+		runtimeRoot:   storage.RuntimeRoot(""),
+		thumbnailRoot: storage.ThumbnailRoot(""),
 	}
 	s.setupRoutes()
 	return s
@@ -146,6 +149,7 @@ func (s *Server) setupRoutes() {
 			r.Delete("/shelves/{id}/items/{contentType}/{contentId}", s.handleRemoveShelfItem)
 
 			// Metadata refresh
+			r.Get("/metadata/providers", s.handleListMetadataProviders)
 			r.Post("/books/{id}/metadata/refresh", s.handleRefreshBookMetadata)
 			r.Post("/manga/{id}/metadata/refresh", s.handleRefreshMangaMetadata)
 			r.Post("/papers/{id}/metadata/refresh", s.handleRefreshPaperMetadata)

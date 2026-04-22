@@ -126,10 +126,10 @@ export type LibraryType = 'book' | 'manga' | 'paper';
 export type ImportPolicy = 'reference' | 'copy' | 'move' | 'hardlink';
 export type ScanMode = 'auto' | 'manual';
 export type UserRole = 'admin' | 'user';
-export type JobType = 'scan' | 'upload' | 'manual_import' | 'metadata_refresh';
+export type JobType = 'scan' | 'upload' | 'manual_import' | 'metadata_refresh' | 'thumbnail' | 'text_extract';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
-export type JobStage = 'accepted' | 'staged' | 'importing' | 'scanning' | 'refreshing_metadata' | 'applying_metadata' | 'published' | 'failed';
-export type JobSourceType = 'library_scan_request' | 'watch_folder' | 'upload' | 'scheduler' | 'manual_import' | 'metadata_refresh_request';
+export type JobStage = 'accepted' | 'staged' | 'importing' | 'scanning' | 'refreshing_metadata' | 'applying_metadata' | 'generating_thumbnail' | 'extracting_text' | 'published' | 'failed';
+export type JobSourceType = 'library_scan_request' | 'watch_folder' | 'upload' | 'scheduler' | 'manual_import' | 'metadata_refresh_request' | 'processing_sweep';
 export type SearchResultType = 'book' | 'manga' | 'paper';
 export type LibrarySourceStatus = 'available' | 'missing' | 'invalid' | 'inaccessible';
 export type ReadingContentType = 'book' | 'manga' | 'paper';
@@ -142,7 +142,26 @@ export interface Library {
   scan_mode: ScanMode;
   writable: boolean;
   import_policy: ImportPolicy;
+  metadata_auto_fetch: boolean;
+  metadata_provider_order: string[];
+  image_provider_order: string[];
   created_at: string;
+}
+
+export interface MetadataProviderOption {
+  name: string;
+  label: string;
+}
+
+export interface MetadataProviderCatalogEntry {
+  type: LibraryType;
+  metadata_downloaders: MetadataProviderOption[];
+  image_fetchers: MetadataProviderOption[];
+}
+
+export interface MetadataProviderCatalog {
+  auto_fetch_default: boolean;
+  libraries: MetadataProviderCatalogEntry[];
 }
 
 export interface LibraryPathConflict {
@@ -361,11 +380,31 @@ export const api = {
   getLibraries: () => request<Library[]>('/libraries'),
   getLibrary: (id: string) => request<Library>(`/libraries/${id}`),
   getLibrarySources: () => request<LibrarySource[]>('/libraries/sources'),
+  getMetadataProviders: () => request<MetadataProviderCatalog>('/metadata/providers'),
   getLibraryDirectories: (path: string) =>
     request<LibraryDirectoryListing>(`/libraries/directories?path=${encodeURIComponent(path)}`),
-  createLibrary: (data: { name: string; type: LibraryType; path: string; scan_mode?: ScanMode; writable?: boolean; import_policy?: ImportPolicy }) =>
+  createLibrary: (data: {
+    name: string;
+    type: LibraryType;
+    path: string;
+    scan_mode?: ScanMode;
+    writable?: boolean;
+    import_policy?: ImportPolicy;
+    metadata_auto_fetch?: boolean;
+    metadata_provider_order?: string[];
+    image_provider_order?: string[];
+  }) =>
     request<Library>('/libraries', { method: 'POST', body: JSON.stringify(data) }),
-  updateLibrary: (id: string, data: { name?: string; path?: string; scan_mode?: ScanMode; writable?: boolean; import_policy?: ImportPolicy }) =>
+  updateLibrary: (id: string, data: {
+    name?: string;
+    path?: string;
+    scan_mode?: ScanMode;
+    writable?: boolean;
+    import_policy?: ImportPolicy;
+    metadata_auto_fetch?: boolean;
+    metadata_provider_order?: string[];
+    image_provider_order?: string[];
+  }) =>
     request<Library>(`/libraries/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteLibrary: (id: string) => request<void>(`/libraries/${id}`, { method: 'DELETE' }),
   scanLibrary: (id: string) =>

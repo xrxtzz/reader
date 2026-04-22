@@ -20,20 +20,26 @@ import (
 )
 
 type createLibraryRequest struct {
-	Name         string             `json:"name"`
-	Type         model.LibraryType  `json:"type"`
-	Path         string             `json:"path"`
-	ScanMode     model.ScanMode     `json:"scan_mode"`
-	Writable     bool               `json:"writable"`
-	ImportPolicy model.ImportPolicy `json:"import_policy"`
+	Name                  string             `json:"name"`
+	Type                  model.LibraryType  `json:"type"`
+	Path                  string             `json:"path"`
+	ScanMode              model.ScanMode     `json:"scan_mode"`
+	Writable              bool               `json:"writable"`
+	ImportPolicy          model.ImportPolicy `json:"import_policy"`
+	MetadataAutoFetch     *bool              `json:"metadata_auto_fetch"`
+	MetadataProviderOrder []string           `json:"metadata_provider_order"`
+	ImageProviderOrder    []string           `json:"image_provider_order"`
 }
 
 type updateLibraryRequest struct {
-	Name         *string             `json:"name"`
-	Path         *string             `json:"path"`
-	ScanMode     *model.ScanMode     `json:"scan_mode"`
-	Writable     *bool               `json:"writable"`
-	ImportPolicy *model.ImportPolicy `json:"import_policy"`
+	Name                  *string             `json:"name"`
+	Path                  *string             `json:"path"`
+	ScanMode              *model.ScanMode     `json:"scan_mode"`
+	Writable              *bool               `json:"writable"`
+	ImportPolicy          *model.ImportPolicy `json:"import_policy"`
+	MetadataAutoFetch     *bool               `json:"metadata_auto_fetch"`
+	MetadataProviderOrder []string            `json:"metadata_provider_order"`
+	ImageProviderOrder    []string            `json:"image_provider_order"`
 }
 
 type importLibraryRequest struct {
@@ -100,11 +106,11 @@ func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 
 	if claims.Role == "admin" {
 		rows, err = s.queryLibraries(
-			"SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries ORDER BY created_at DESC",
+			"SELECT " + model.LibrarySelectColumns + " FROM libraries ORDER BY created_at DESC",
 		)
 	} else {
 		rows, err = s.queryLibraries(
-			`SELECT l.id, l.name, l.type, l.path, l.scan_mode, l.writable, l.import_policy, l.created_at
+			`SELECT `+model.LibrarySelectColumns+`
 			 FROM libraries l
 			 JOIN library_access la ON la.library_id = l.id
 			 WHERE la.user_id = ?
@@ -255,19 +261,49 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	lib := model.Library{
-		ID:           uuid.New().String(),
-		Name:         req.Name,
-		Type:         req.Type,
-		Path:         validatedPath,
-		ScanMode:     string(req.ScanMode),
-		Writable:     req.Writable,
-		ImportPolicy: req.ImportPolicy,
-		CreatedAt:    db.NowTime(),
+		ID:                uuid.New().String(),
+		Name:              req.Name,
+		Type:              req.Type,
+		Path:              validatedPath,
+		ScanMode:          string(req.ScanMode),
+		Writable:          req.Writable,
+		ImportPolicy:      req.ImportPolicy,
+		MetadataAutoFetch: s.metadataAutoFetchDefault,
+		CreatedAt:         db.NowTime(),
+	}
+	if req.MetadataAutoFetch != nil {
+		lib.MetadataAutoFetch = *req.MetadataAutoFetch
+	}
+	metadataProviders, err := s.validateProviderOrder(req.MetadataProviderOrder, s.availableMetadataProviderNames(req.Type), "metadata_provider_order")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+	imageProviders, err := s.validateProviderOrder(req.ImageProviderOrder, s.availableImageProviderNames(req.Type), "image_provider_order")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+	lib.MetadataProviderOrder = metadataProviders
+	lib.ImageProviderOrder = imageProviders
+	metadataProvidersRaw, err := model.EncodeProviderOrder(lib.MetadataProviderOrder)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to encode metadata provider order"})
+		return
+	}
+	imageProvidersRaw, err := model.EncodeProviderOrder(lib.ImageProviderOrder)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to encode image provider order"})
+		return
 	}
 
 	_, err = s.db.Exec(
-		"INSERT INTO libraries (id, name, type, path, scan_mode, writable, import_policy, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		lib.ID, lib.Name, lib.Type, lib.Path, lib.ScanMode, lib.Writable, lib.ImportPolicy, db.Now(),
+		`INSERT INTO libraries (
+			id, name, type, path, scan_mode, writable, import_policy,
+			metadata_auto_fetch, metadata_provider_order, image_provider_order, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		lib.ID, lib.Name, lib.Type, lib.Path, lib.ScanMode, lib.Writable, lib.ImportPolicy,
+		lib.MetadataAutoFetch, metadataProvidersRaw, imageProvidersRaw, db.Now(),
 	)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to create library"})
@@ -363,14 +399,47 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		current.ImportPolicy = *req.ImportPolicy
 	}
+	if req.MetadataAutoFetch != nil {
+		current.MetadataAutoFetch = *req.MetadataAutoFetch
+	}
+	if req.MetadataProviderOrder != nil {
+		metadataProviders, err := s.validateProviderOrder(req.MetadataProviderOrder, s.availableMetadataProviderNames(current.Type), "metadata_provider_order")
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+			return
+		}
+		current.MetadataProviderOrder = metadataProviders
+	}
+	if req.ImageProviderOrder != nil {
+		imageProviders, err := s.validateProviderOrder(req.ImageProviderOrder, s.availableImageProviderNames(current.Type), "image_provider_order")
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+			return
+		}
+		current.ImageProviderOrder = imageProviders
+	}
 	if current.ImportPolicy != model.ImportReference && !current.Writable {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"non-reference import_policy requires writable path"})
 		return
 	}
+	metadataProvidersRaw, err := model.EncodeProviderOrder(current.MetadataProviderOrder)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to encode metadata provider order"})
+		return
+	}
+	imageProvidersRaw, err := model.EncodeProviderOrder(current.ImageProviderOrder)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to encode image provider order"})
+		return
+	}
 
 	result, err := s.db.Exec(
-		"UPDATE libraries SET name = ?, path = ?, scan_mode = ?, writable = ?, import_policy = ? WHERE id = ?",
-		current.Name, current.Path, current.ScanMode, current.Writable, current.ImportPolicy, id,
+		`UPDATE libraries
+		 SET name = ?, path = ?, scan_mode = ?, writable = ?, import_policy = ?,
+		     metadata_auto_fetch = ?, metadata_provider_order = ?, image_provider_order = ?
+		 WHERE id = ?`,
+		current.Name, current.Path, current.ScanMode, current.Writable, current.ImportPolicy,
+		current.MetadataAutoFetch, metadataProvidersRaw, imageProvidersRaw, id,
 	)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library"})
@@ -580,12 +649,16 @@ func (s *Server) handleUploadLibrary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getLibraryByID(id string) (model.Library, error) {
-	var lib model.Library
-	err := s.db.QueryRow(
-		"SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries WHERE id = ?",
+	row := s.db.QueryRow(
+		"SELECT "+model.LibrarySelectColumns+" FROM libraries WHERE id = ?",
 		id,
-	).Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt)
-	return lib, err
+	)
+	lib, err := model.ScanLibraryRow(row)
+	if err != nil {
+		return model.Library{}, err
+	}
+	s.resolveLibraryMetadataPreferences(&lib)
+	return lib, nil
 }
 
 func (s *Server) queryLibraries(query string, args ...any) ([]model.Library, error) {
@@ -597,10 +670,11 @@ func (s *Server) queryLibraries(query string, args ...any) ([]model.Library, err
 
 	var rows []model.Library
 	for sqlRows.Next() {
-		var lib model.Library
-		if err := sqlRows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
+		lib, err := model.ScanLibraryRow(sqlRows)
+		if err != nil {
 			return nil, err
 		}
+		s.resolveLibraryMetadataPreferences(&lib)
 		rows = append(rows, lib)
 	}
 
@@ -713,7 +787,13 @@ func (s *Server) runScanJob(jobID string, lib model.Library) {
 		},
 		"scan_failed",
 		func() error {
-			return s.onScanRequest(lib)
+			if err := s.onScanRequest(lib); err != nil {
+				return err
+			}
+			if err := s.queuePendingProcessingForLibrary(lib); err != nil && s.log != nil {
+				s.log.Error("failed to queue processing after scan", "job_id", jobID, "library", lib.Name, "error", err)
+			}
+			return nil
 		},
 	)
 }
@@ -801,6 +881,10 @@ func (s *Server) runImportJob(jobID string, plan intake.ManualImportPlan) {
 			s.log.Error("manual import scan failed", "job_id", jobID, "library", plan.Library.Name, "error", err)
 		}
 		return
+	}
+
+	if err := s.queuePendingProcessingForLibrary(plan.Library); err != nil && s.log != nil {
+		s.log.Error("failed to queue processing after manual import", "job_id", jobID, "library", plan.Library.Name, "error", err)
 	}
 
 	if err := s.cleanupManagedUploadPath(plan.SourcePath); err != nil && s.log != nil {
@@ -920,6 +1004,10 @@ func (s *Server) runUploadJob(jobID string, plan intake.ManualImportPlan) {
 			s.log.Error("upload scan failed", "job_id", jobID, "library", plan.Library.Name, "error", err)
 		}
 		return
+	}
+
+	if err := s.queuePendingProcessingForLibrary(plan.Library); err != nil && s.log != nil {
+		s.log.Error("failed to queue processing after upload", "job_id", jobID, "library", plan.Library.Name, "error", err)
 	}
 
 	if err := s.cleanupManagedUploadPath(plan.SourcePath); err != nil && s.log != nil {

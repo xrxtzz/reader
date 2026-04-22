@@ -16,20 +16,24 @@ const (
 	JobTypeUpload          JobType = "upload"
 	JobTypeManualImport    JobType = "manual_import"
 	JobTypeMetadataRefresh JobType = "metadata_refresh"
+	JobTypeThumbnail       JobType = "thumbnail"
+	JobTypeTextExtract     JobType = "text_extract"
 
 	JobStatusQueued    JobStatus = "queued"
 	JobStatusRunning   JobStatus = "running"
 	JobStatusSucceeded JobStatus = "succeeded"
 	JobStatusFailed    JobStatus = "failed"
 
-	JobStageAccepted           JobStage = "accepted"
-	JobStageStaged             JobStage = "staged"
-	JobStageImporting          JobStage = "importing"
-	JobStageScanning           JobStage = "scanning"
-	JobStageRefreshingMetadata JobStage = "refreshing_metadata"
-	JobStageApplyingMetadata   JobStage = "applying_metadata"
-	JobStagePublished          JobStage = "published"
-	JobStageFailed             JobStage = "failed"
+	JobStageAccepted            JobStage = "accepted"
+	JobStageStaged              JobStage = "staged"
+	JobStageImporting           JobStage = "importing"
+	JobStageScanning            JobStage = "scanning"
+	JobStageRefreshingMetadata  JobStage = "refreshing_metadata"
+	JobStageApplyingMetadata    JobStage = "applying_metadata"
+	JobStageGeneratingThumbnail JobStage = "generating_thumbnail"
+	JobStageExtractingText      JobStage = "extracting_text"
+	JobStagePublished           JobStage = "published"
+	JobStageFailed              JobStage = "failed"
 
 	JobSourceLibraryScanRequest     JobSourceType = "library_scan_request"
 	JobSourceWatchFolder            JobSourceType = "watch_folder"
@@ -37,6 +41,7 @@ const (
 	JobSourceScheduler              JobSourceType = "scheduler"
 	JobSourceManualImport           JobSourceType = "manual_import"
 	JobSourceMetadataRefreshRequest JobSourceType = "metadata_refresh_request"
+	JobSourceProcessingSweep        JobSourceType = "processing_sweep"
 )
 
 type Job struct {

@@ -137,9 +137,12 @@
 | [x] | 用户可以手动刷新漫画元数据 | E1 | 已实现 |
 | [x] | 用户可以手动刷新论文元数据 | E1 | 已实现 |
 | [x] | 系统会记录当前元数据来源 | E1 | `metadata_source` 已落库 |
+| [x] | 书籍和漫画 library 可以单独配置 metadata provider 顺序 | E3 | Workbench 已按 library 提供 Jellyfin-style metadata downloader 启停和优先级配置；paper library 也支持 metadata provider 顺序 |
+| [x] | 书籍和漫画 library 可以单独配置 image fetcher 顺序 | E3 | Workbench 已按 library 提供 image fetcher 启停和优先级配置，允许 metadata 和封面来自不同 provider |
+| [x] | 远端封面会下载到 managed thumbnail 路径而不只停留在 provider URL | E2 | metadata refresh 与扫描后的 auto-fetch 现在都会把书籍 / 漫画 cover 落到 `thumbnails/` 并写回 `cover_path` |
 | [x] | 用户可以锁定本地元数据覆盖 | E1 | 已有基础字段 |
 | [-] | 锁定状态会在自动抓取和手动刷新时被一致遵守 | E2 | 自动抓取已尊重锁定；手动 refresh job 化后也会在入队前和执行时校验，仍需补更多边界验证 |
-| [-] | 用户可以清楚看到元数据来源与当前状态 | E2 | Workbench 已有 jobs 视图，三类 detail 页面已展示 `metadata_source` 与最新 refresh 状态，但整体表达仍不完整 |
+| [-] | 用户可以清楚看到元数据来源与当前状态 | E2 | detail 页面已展示 `metadata_source` 与最新 refresh 状态，Workbench 也新增 library 级 provider / image fetcher 配置，但完整历史和结构化失败表达仍不够 |
 | [x] | 实例可以按配置启用/禁用具体 metadata provider | E2 | `metadata.providers` 现在会真实控制注册，未启用的 provider 不会被命中 |
 | [x] | 实例可以按配置调整多 provider 的优先级顺序 | E2 | 已按 `metadata.providers` 顺序注册并命中 cache |
 | [-] | provider 限流策略可以被实例配置 | E2 | 当前只对 Douban 暴露了 rate limit |
@@ -158,8 +161,8 @@
 | [x] | watcher 触发的重扫会留下 job 记录 | E2 | 已实现 |
 | [x] | 元数据刷新会留下 job 记录 | E3 | 书籍 / 漫画 / 论文的手动 metadata refresh 已统一进入 jobs，并补了 stage / progress / provider-application message |
 | [x] | 上传 / 导入会留下 job 记录 | E3 | `upload` 与 `manual_import` 都已统一进入 jobs，并补了 source / target path、stage / progress 和失败 code |
-| [ ] | 全文提取和缩略图生成会留下 job 记录 | E3 | 未实现 |
-| [-] | 任务可以表达更细的 stage / progress 信息 | E3 | scan / `upload` / `manual_import` / `metadata_refresh` 已补 coarse-grained stage / progress、source / target、quarantine path 和 error code，但 processing / derivative 仍未接入 |
+| [x] | 全文提取和缩略图生成会留下 job 记录 | E3 | `thumbnail` / `text_extract` 已进入 jobs，并补了 `generating_thumbnail` / `extracting_text` stage、source / target path 和 retry |
+| [-] | 任务可以表达更细的 stage / progress 信息 | E3 | ingest 与 processing 已统一补 coarse-grained stage / progress、source / target、quarantine path 和 error code；cancel 和更细粒度 batch progress 仍未实现 |
 | [-] | 用户可以重试、取消或查看失败原因 | E3 | `upload` / `manual_import` / `scan` / `metadata_refresh` 失败 job 都已可 retry，并会暴露 quarantine path / error code；cancel 仍未实现 |
 
 ### 3.7 Browse & Discovery
@@ -226,7 +229,7 @@
 | [x] | 管理员可以看到扫描状态 | E2 | Workbench 已直接展示 jobs |
 | [x] | 管理员可以看到挂载目录健康状态 | E2 | Workbench 已展示 available / missing / invalid / inaccessible 和错误详情 |
 | [x] | 管理员可以看到失败文件和隔离区状态 | E3 | Workbench 已新增 dedicated quarantine browser，并展示存在状态、文件数 / 大小、source / target / quarantine path 与 retry |
-| [-] | 管理员可以看到上传 / 导入 / processing 状态 | E3 | Workbench 已能看到 `upload` / `manual_import` jobs 的 source / target、quarantine path、stage / progress、失败 code，并支持 retry；processing 仍未接入 |
+| [x] | 管理员可以看到上传 / 导入 / processing 状态 | E3 | Workbench 已分开展示 ingest / processing jobs，并覆盖 `upload` / `manual_import` / `thumbnail` / `text_extract` 的 source / target、stage / progress、失败 code 与 retry |
 
 ### 3.13 External Client Access
 

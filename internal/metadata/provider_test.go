@@ -97,6 +97,43 @@ func TestFetchBookMetadataIgnoresDisabledProviderCache(t *testing.T) {
 	}
 }
 
+func TestFetchBookMetadataWithOptionsUsesSeparateImageProviders(t *testing.T) {
+	service, _ := newMetadataTestService(t)
+
+	metadataProvider := &fakeBookProvider{
+		name: "metadata_provider",
+		result: &BookMetadata{
+			Title: "Metadata Title",
+		},
+	}
+	imageProvider := &fakeBookProvider{
+		name: "image_provider",
+		result: &BookMetadata{
+			Title:    "Image Title",
+			CoverURL: "https://example.com/cover.jpg",
+		},
+	}
+	service.RegisterBookProvider(metadataProvider)
+	service.RegisterBookProvider(imageProvider)
+
+	meta, err := service.FetchBookMetadataWithOptions(context.Background(), "", "Dune", FetchOptions{
+		Providers:      []string{"metadata_provider"},
+		ImageProviders: []string{"image_provider"},
+	})
+	if err != nil {
+		t.Fatalf("FetchBookMetadataWithOptions: %v", err)
+	}
+	if meta == nil {
+		t.Fatal("expected metadata result")
+	}
+	if meta.Title != "Metadata Title" || meta.Source != "metadata_provider" || meta.CoverURL != "https://example.com/cover.jpg" {
+		t.Fatalf("unexpected merged metadata: %+v", meta)
+	}
+	if metadataProvider.searchCalls != 1 || imageProvider.searchCalls != 1 {
+		t.Fatalf("expected metadata and image providers to be called once, got metadata=%d image=%d", metadataProvider.searchCalls, imageProvider.searchCalls)
+	}
+}
+
 func newMetadataTestService(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
 

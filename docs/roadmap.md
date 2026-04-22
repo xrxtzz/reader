@@ -143,7 +143,9 @@
 - Workbench single-file upload + `staging/uploads` 已补第一版闭环
 - upload quarantine / retryability 与 file-based fingerprint conflict 已补第一版闭环
 - manual import retry、manga series directory fingerprint 和 dedicated quarantine browser 已补进来
-- 但更细粒度的 processing、cancel 和更完整批量 ingest 仍未完成
+- processing v1 已补上 `thumbnail` / `text_extract` job、`derived/text` / managed thumbnails，以及 scan 后的自动派生补任务
+- metadata 现在已有 library 级 metadata downloader / image fetcher 配置，书籍 / 漫画的远端 cover 也会下载到 managed thumbnail 路径
+- 但 cancel、processing 的更细粒度控制和更完整批量 ingest 仍未完成
 
 #### 退出条件
 

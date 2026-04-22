@@ -42,6 +42,7 @@ func main() {
 		filepath.Dir(cfg.Search.IndexPath),
 		storage.UploadsRoot(cfg.Storage.RuntimeRoot),
 		storage.QuarantineRoot(cfg.Storage.RuntimeRoot),
+		storage.DerivedTextRoot(cfg.Storage.RuntimeRoot),
 	} {
 		if dir != "" {
 			os.MkdirAll(dir, 0755)
@@ -94,11 +95,14 @@ func main() {
 	// Initialize scanner
 	sc := scanner.New(database, logger, searchIdx)
 	sc.SetMetadataService(metaSvc, cfg.Metadata.AutoFetch)
+	sc.SetThumbnailRoot(cfg.Thumbnails.Path)
 	scanJobs := scanner.NewScanJobRunner(database, logger, sc.ScanLibrary)
 
 	// Initialize server
 	srv := server.New(database, authService, searchIdx, metaSvc)
 	srv.SetRuntimeRoot(cfg.Storage.RuntimeRoot)
+	srv.SetThumbnailRoot(cfg.Thumbnails.Path)
+	srv.SetMetadataAutoFetchDefault(cfg.Metadata.AutoFetch)
 	srv.SetAllowedMediaRoots(cfg.Storage.MediaRoots)
 	srv.SetScanCallback(func(lib model.Library) error {
 		return sc.ScanLibrary(lib)
@@ -203,7 +207,7 @@ func runPeriodicScan(database *sql.DB, jobRunner *scanner.ScanJobRunner, interva
 }
 
 func scanAllLibraries(database *sql.DB, jobRunner *scanner.ScanJobRunner, logger *slog.Logger) {
-	rows, err := database.Query("SELECT id, name, type, path, scan_mode, writable, import_policy, created_at FROM libraries")
+	rows, err := database.Query("SELECT " + model.LibrarySelectColumns + " FROM libraries")
 	if err != nil {
 		logger.Error("periodic scan: failed to list libraries", "error", err)
 		return
@@ -211,8 +215,8 @@ func scanAllLibraries(database *sql.DB, jobRunner *scanner.ScanJobRunner, logger
 	defer rows.Close()
 
 	for rows.Next() {
-		var lib model.Library
-		if err := rows.Scan(&lib.ID, &lib.Name, &lib.Type, &lib.Path, &lib.ScanMode, &lib.Writable, &lib.ImportPolicy, &lib.CreatedAt); err != nil {
+		lib, err := model.ScanLibraryRow(rows)
+		if err != nil {
 			continue
 		}
 		logger.Info("periodic scan starting", "library", lib.Name)

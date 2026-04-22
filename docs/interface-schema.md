@@ -50,6 +50,8 @@ type JobStage =
   | 'scanning'
   | 'refreshing_metadata'
   | 'applying_metadata'
+  | 'generating_thumbnail'
+  | 'extracting_text'
   | 'published'
   | 'failed'
 type ContentOriginKind = 'user_supplied'
@@ -252,6 +254,9 @@ interface LibraryAdminDetail extends LibrarySummary {
   path: string // container-visible absolute path
   writable?: boolean
   import_policy?: ImportPolicy
+  metadata_auto_fetch?: boolean
+  metadata_provider_order?: string[]
+  image_provider_order?: string[]
   item_count?: number
   last_scan_at?: Timestamp
   scan_status?: 'idle' | 'running' | 'failed' | 'unknown'
@@ -267,6 +272,9 @@ interface CreateLibraryRequest {
   path: string // container-visible absolute path
   writable?: boolean
   import_policy?: ImportPolicy
+  metadata_auto_fetch?: boolean
+  metadata_provider_order?: string[]
+  image_provider_order?: string[]
 }
 ```
 
@@ -278,6 +286,28 @@ interface UpdateLibraryRequest {
   path?: string // container-visible absolute path
   writable?: boolean
   import_policy?: ImportPolicy
+  metadata_auto_fetch?: boolean
+  metadata_provider_order?: string[]
+  image_provider_order?: string[]
+}
+```
+
+当前基线还增加了一个 admin-only provider catalog 端点，供 Workbench 生成 Jellyfin-style 的 library 配置表单：
+
+```ts
+interface MetadataProviderCatalog {
+  auto_fetch_default: boolean
+  libraries: Array<{
+    type: LibraryType
+    metadata_downloaders: Array<{
+      name: string
+      label: string
+    }>
+    image_fetchers: Array<{
+      name: string
+      label: string
+    }>
+  }>
 }
 ```
 
@@ -406,7 +436,7 @@ interface JobState {
   progress?: number // 0..1
   resource_id?: ID
   library_id?: ID
-  source_type?: SourceMode | 'library_scan_request' | 'scheduler' | 'metadata_refresh_request'
+  source_type?: SourceMode | 'library_scan_request' | 'scheduler' | 'metadata_refresh_request' | 'processing_sweep'
   source_path?: string // admin-only
   target_path?: string // admin-only
   quarantine_path?: string // admin-only

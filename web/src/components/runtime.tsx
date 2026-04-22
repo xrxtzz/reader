@@ -50,6 +50,11 @@ function sourceStatusFacts(source: LibrarySource) {
   ].join(' · ');
 }
 
+function sourceDisplayName(path: string) {
+  const segments = path.split('/').filter(Boolean);
+  return segments[segments.length - 1] || path;
+}
+
 function formatBytes(value?: number) {
   if (value == null || Number.isNaN(value)) {
     return '';
@@ -85,7 +90,8 @@ export function LibrarySourceList({
           onClick={() => onSelect(source.path)}
         >
           <div>
-            <h3>{source.path}</h3>
+            <h3>{sourceDisplayName(source.path)}</h3>
+            <p className="source-card-path">{source.path}</p>
             <p>{sourceStatusDescription(source)}</p>
             <p>{sourceStatusFacts(source)}</p>
             {source.error ? <p>{source.error}</p> : null}

@@ -56,7 +56,7 @@ describe('LibrarySourceList', () => {
     expect(screen.getByText('The path exists as a directory, but the server cannot read it right now.')).toBeInTheDocument();
     expect(screen.getByText('permission denied')).toBeInTheDocument();
 
-    expect(screen.getByText('missing')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'missing' })).toBeInTheDocument();
     expect(screen.getByText('Configured in runtime roots, but the path does not currently exist.')).toBeInTheDocument();
     expect(screen.getByText('stat /media/missing: no such file or directory')).toBeInTheDocument();
   });

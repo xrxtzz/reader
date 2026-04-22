@@ -1,7 +1,17 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../api/client';
-import type { ImportLibraryAck, Job, Library, LibraryDirectoryListing, LibrarySource, QuarantineEntry, UploadLibraryAck, User } from '../api/client';
+import type {
+  ImportLibraryAck,
+  Job,
+  Library,
+  LibraryDirectoryListing,
+  LibrarySource,
+  MetadataProviderCatalog,
+  QuarantineEntry,
+  UploadLibraryAck,
+  User,
+} from '../api/client';
 import { useAuthStore } from '../store/auth';
 import Workbench from './Workbench';
 
@@ -9,6 +19,7 @@ const initialAuthState = useAuthStore.getState();
 
 interface BootstrapWorkbenchOptions {
   libraries?: Library[];
+  metadataCatalog?: MetadataProviderCatalog;
   sources?: LibrarySource[];
   jobs?: Job[];
   quarantineEntries?: QuarantineEntry[];
@@ -16,8 +27,66 @@ interface BootstrapWorkbenchOptions {
   listings?: Record<string, LibraryDirectoryListing>;
 }
 
+const defaultMetadataCatalog: MetadataProviderCatalog = {
+  auto_fetch_default: true,
+  libraries: [
+    {
+      type: 'book',
+      metadata_downloaders: [
+        { name: 'google_books', label: 'Google Books' },
+        { name: 'open_library', label: 'Open Library' },
+      ],
+      image_fetchers: [
+        { name: 'google_books', label: 'Google Books' },
+        { name: 'open_library', label: 'Open Library' },
+      ],
+    },
+    {
+      type: 'manga',
+      metadata_downloaders: [
+        { name: 'bangumi', label: 'Bangumi' },
+        { name: 'mangadex', label: 'MangaDex' },
+      ],
+      image_fetchers: [
+        { name: 'bangumi', label: 'Bangumi' },
+        { name: 'mangadex', label: 'MangaDex' },
+      ],
+    },
+    {
+      type: 'paper',
+      metadata_downloaders: [
+        { name: 'crossref', label: 'Crossref' },
+      ],
+      image_fetchers: [],
+    },
+  ],
+};
+
+function withLibraryDefaults(library: Omit<Library, 'metadata_auto_fetch' | 'metadata_provider_order' | 'image_provider_order'> & Partial<Pick<Library, 'metadata_auto_fetch' | 'metadata_provider_order' | 'image_provider_order'>>): Library {
+  const metadataProviders =
+    library.type === 'paper'
+      ? ['crossref']
+      : library.type === 'manga'
+        ? ['bangumi', 'mangadex']
+        : ['google_books', 'open_library'];
+  const imageProviders =
+    library.type === 'paper'
+      ? []
+      : library.type === 'manga'
+        ? ['bangumi', 'mangadex']
+        : ['google_books', 'open_library'];
+
+  return {
+    metadata_auto_fetch: true,
+    metadata_provider_order: metadataProviders,
+    image_provider_order: imageProviders,
+    ...library,
+  };
+}
+
 function bootstrapWorkbench({
   libraries = [],
+  metadataCatalog = defaultMetadataCatalog,
   sources = [
     {
       path: '/media/books',
@@ -39,6 +108,7 @@ function bootstrapWorkbench({
   },
 }: BootstrapWorkbenchOptions = {}) {
   vi.spyOn(api, 'getLibraries').mockResolvedValue(libraries);
+  vi.spyOn(api, 'getMetadataProviders').mockResolvedValue(metadataCatalog);
   vi.spyOn(api, 'getLibrarySources').mockResolvedValue(sources);
   vi.spyOn(api, 'getJobs').mockResolvedValue(jobs);
   vi.spyOn(api, 'getQuarantineEntries').mockResolvedValue(quarantineEntries);
@@ -119,7 +189,7 @@ describe('Workbench', () => {
   it('prevents submit when the selected path conflicts with another library', async () => {
     bootstrapWorkbench({
       libraries: [
-        {
+        withLibraryDefaults({
           id: 'library-1',
           name: 'Books',
           type: 'book',
@@ -128,7 +198,7 @@ describe('Workbench', () => {
           writable: false,
           import_policy: 'reference',
           created_at: '2026-04-20T00:00:00Z',
-        },
+        }),
       ],
     });
     const createLibrary = vi.spyOn(api, 'createLibrary').mockResolvedValue({
@@ -139,6 +209,9 @@ describe('Workbench', () => {
       scan_mode: 'manual',
       writable: false,
       import_policy: 'reference',
+      metadata_auto_fetch: true,
+      metadata_provider_order: ['google_books', 'open_library'],
+      image_provider_order: ['google_books', 'open_library'],
       created_at: '2026-04-20T00:00:00Z',
     });
 
@@ -154,7 +227,7 @@ describe('Workbench', () => {
 
   it('lets admins edit an existing library and calls updateLibrary', async () => {
     const initialLibraries: Library[] = [
-      {
+      withLibraryDefaults({
         id: 'library-1',
         name: 'Books',
         type: 'book' as const,
@@ -163,22 +236,23 @@ describe('Workbench', () => {
         writable: false,
         import_policy: 'reference' as const,
         created_at: '2026-04-20T00:00:00Z',
-      },
+      }),
     ];
     const updatedLibraries: Library[] = [
-      {
+      withLibraryDefaults({
         ...initialLibraries[0],
         name: 'Books Revised',
         scan_mode: 'auto' as const,
         writable: true,
         import_policy: 'copy' as const,
         created_at: '2026-04-20T00:00:00Z',
-      },
+      }),
     ];
 
     vi.spyOn(api, 'getLibraries')
       .mockResolvedValueOnce(initialLibraries)
       .mockResolvedValueOnce(updatedLibraries);
+    vi.spyOn(api, 'getMetadataProviders').mockResolvedValue(defaultMetadataCatalog);
     vi.spyOn(api, 'getLibrarySources').mockResolvedValue([
       {
         path: '/media',
@@ -206,7 +280,7 @@ describe('Workbench', () => {
     render(<Workbench />);
 
     const heading = await screen.findByRole('heading', { name: 'Books' });
-    const row = heading.closest('.list-row');
+    const row = heading.closest('.workbench-library-card');
     expect(row).not.toBeNull();
     fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Edit' }));
 
@@ -224,6 +298,9 @@ describe('Workbench', () => {
         scan_mode: 'auto',
         writable: true,
         import_policy: 'copy',
+        metadata_auto_fetch: true,
+        metadata_provider_order: ['google_books', 'open_library'],
+        image_provider_order: ['google_books', 'open_library'],
       }),
     );
     expect(await screen.findByRole('button', { name: 'Create library' })).toBeInTheDocument();
@@ -232,7 +309,7 @@ describe('Workbench', () => {
   it('surfaces useful conflict details when updateLibrary returns a server-side 409', async () => {
     bootstrapWorkbench({
       libraries: [
-        {
+        withLibraryDefaults({
           id: 'library-1',
           name: 'Books',
           type: 'book',
@@ -241,7 +318,7 @@ describe('Workbench', () => {
           writable: false,
           import_policy: 'reference',
           created_at: '2026-04-20T00:00:00Z',
-        },
+        }),
       ],
       sources: [
         {
@@ -280,7 +357,7 @@ describe('Workbench', () => {
     render(<Workbench />);
 
     const heading = await screen.findByRole('heading', { name: 'Books' });
-    const row = heading.closest('.list-row');
+    const row = heading.closest('.workbench-library-card');
     expect(row).not.toBeNull();
     fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Edit' }));
 
@@ -293,7 +370,7 @@ describe('Workbench', () => {
   it('queues manual imports for supported files in the current mounted path', async () => {
     bootstrapWorkbench({
       libraries: [
-        {
+        withLibraryDefaults({
           id: 'library-1',
           name: 'Books',
           type: 'book',
@@ -302,7 +379,7 @@ describe('Workbench', () => {
           writable: true,
           import_policy: 'copy',
           created_at: '2026-04-20T00:00:00Z',
-        },
+        }),
       ],
       listings: {
         '/media/books': {
@@ -341,7 +418,7 @@ describe('Workbench', () => {
   it('queues uploads for writable non-reference libraries', async () => {
     bootstrapWorkbench({
       libraries: [
-        {
+        withLibraryDefaults({
           id: 'library-1',
           name: 'Books',
           type: 'book',
@@ -350,7 +427,7 @@ describe('Workbench', () => {
           writable: true,
           import_policy: 'copy',
           created_at: '2026-04-20T00:00:00Z',
-        },
+        }),
       ],
     });
     const uploadAck: UploadLibraryAck = {
@@ -371,6 +448,49 @@ describe('Workbench', () => {
 
     await waitFor(() => expect(uploadLibrary).toHaveBeenCalledWith('library-1', file));
     expect(await screen.findByText('Queued upload for guard.epub (job-upload-1).')).toBeInTheDocument();
+  });
+
+  it('submits Jellyfin-style metadata downloader preferences with library create requests', async () => {
+    bootstrapWorkbench();
+    const createLibrary = vi.spyOn(api, 'createLibrary').mockResolvedValue(withLibraryDefaults({
+      id: 'library-1',
+      name: 'Books',
+      type: 'book',
+      path: '/media/books',
+      scan_mode: 'auto',
+      writable: false,
+      import_policy: 'reference',
+      metadata_auto_fetch: false,
+      metadata_provider_order: ['open_library'],
+      image_provider_order: ['google_books', 'open_library'],
+      created_at: '2026-04-20T00:00:00Z',
+    }));
+
+    render(<Workbench />);
+
+    fireEvent.change(await screen.findByLabelText('Library name'), { target: { value: 'Books' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Auto-fetch metadata after scans and imports/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Configure providers' }));
+
+    const metadataEditor = screen.getByText('Metadata downloaders').closest('.provider-editor');
+    expect(metadataEditor).not.toBeNull();
+    fireEvent.click(within(metadataEditor as HTMLElement).getByRole('checkbox', { name: 'Google Books' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create library' }));
+
+    await waitFor(() =>
+      expect(createLibrary).toHaveBeenCalledWith({
+        name: 'Books',
+        type: 'book',
+        path: '/media/books',
+        scan_mode: 'auto',
+        writable: false,
+        import_policy: 'reference',
+        metadata_auto_fetch: false,
+        metadata_provider_order: ['open_library'],
+        image_provider_order: ['google_books', 'open_library'],
+      }),
+    );
   });
 
   it('retries failed retryable jobs from the jobs panel', async () => {

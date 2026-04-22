@@ -1,7 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ApiError, api } from '../api/client';
-import type { ImportPolicy, Job, Library, LibraryConflictErrorBody, LibraryDirectoryListing, LibrarySource, QuarantineEntry, ScanMode, User } from '../api/client';
+import type {
+  ImportPolicy,
+  Job,
+  Library,
+  LibraryConflictErrorBody,
+  LibraryDirectoryListing,
+  LibrarySource,
+  MetadataProviderCatalog,
+  MetadataProviderOption,
+  QuarantineEntry,
+  ScanMode,
+  User,
+} from '../api/client';
 import { JobList, LibrarySourceList, QuarantineList } from '../components/runtime';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import { describeLibraryPathConflict, findLibraryPathConflict, findSourceRootForPath } from '../library-paths';
@@ -15,6 +27,9 @@ const defaultForm = {
   scanMode: 'auto' as ScanMode,
   writable: false,
   importPolicy: 'reference' as ImportPolicy,
+  metadataAutoFetch: false,
+  metadataProviderOrder: [] as string[],
+  imageProviderOrder: [] as string[],
 };
 
 function isSupportedImportCandidate(libraryType: Library['type'], path: string, isDirectory: boolean) {
@@ -65,10 +80,43 @@ function formatDate(value: string) {
   }).format(new Date(value));
 }
 
+function metadataCatalogForType(catalog: MetadataProviderCatalog | null, type: Library['type']) {
+  return catalog?.libraries.find((entry) => entry.type === type) || null;
+}
+
+function metadataDefaultsForType(catalog: MetadataProviderCatalog | null, type: Library['type']) {
+  const entry = metadataCatalogForType(catalog, type);
+  return {
+    metadataAutoFetch: catalog?.auto_fetch_default ?? false,
+    metadataProviderOrder: entry?.metadata_downloaders.map((provider) => provider.name) || [],
+    imageProviderOrder: entry?.image_fetchers.map((provider) => provider.name) || [],
+  };
+}
+
+function providerSelectionSummary(available: MetadataProviderOption[] | undefined, selected: string[]) {
+  if (selected.length === 0) {
+    return 'Disabled';
+  }
+  const labelByName = new Map((available || []).map((provider) => [provider.name, provider.label]));
+  return selected.map((name) => labelByName.get(name) || name).join(' -> ');
+}
+
+function reorderSelection(order: string[], index: number, direction: -1 | 1) {
+  const nextIndex = index + direction;
+  if (index < 0 || nextIndex < 0 || nextIndex >= order.length) {
+    return order;
+  }
+  const next = [...order];
+  const [provider] = next.splice(index, 1);
+  next.splice(nextIndex, 0, provider);
+  return next;
+}
+
 export default function Workbench() {
   const user = useAuthStore((state) => state.user);
 
   const [libraries, setLibraries] = useState<Library[]>([]);
+  const [metadataCatalog, setMetadataCatalog] = useState<MetadataProviderCatalog | null>(null);
   const [sources, setSources] = useState<LibrarySource[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [quarantineEntries, setQuarantineEntries] = useState<QuarantineEntry[]>([]);
@@ -84,6 +132,7 @@ export default function Workbench() {
   const [uploadInputKey, setUploadInputKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [providerConfigOpen, setProviderConfigOpen] = useState(false);
   const [retryingJobId, setRetryingJobId] = useState('');
   const [error, setError] = useState('');
   const [formError, setFormError] = useState('');
@@ -109,6 +158,14 @@ export default function Workbench() {
     () => libraries.filter((library) => library.writable && library.import_policy !== 'reference'),
     [libraries],
   );
+  const processingJobs = useMemo(
+    () => jobs.filter((job) => job.type === 'thumbnail' || job.type === 'text_extract'),
+    [jobs],
+  );
+  const ingestJobs = useMemo(
+    () => jobs.filter((job) => job.type !== 'thumbnail' && job.type !== 'text_extract'),
+    [jobs],
+  );
   const selectedUploadLibrary = useMemo(
     () => uploadEligibleLibraries.find((library) => library.id === selectedUploadLibraryId) || null,
     [selectedUploadLibraryId, uploadEligibleLibraries],
@@ -122,14 +179,16 @@ export default function Workbench() {
   async function loadData() {
     setError('');
     try {
-      const [librariesResponse, sourcesResponse, jobsResponse, quarantineResponse, usersResponse] = await Promise.all([
+      const [librariesResponse, metadataCatalogResponse, sourcesResponse, jobsResponse, quarantineResponse, usersResponse] = await Promise.all([
         api.getLibraries(),
+        api.getMetadataProviders(),
         api.getLibrarySources(),
         api.getJobs(),
         api.getQuarantineEntries(),
         api.getUsers(),
       ]);
       setLibraries(librariesResponse);
+      setMetadataCatalog(metadataCatalogResponse);
       setSources(sourcesResponse);
       setJobs(jobsResponse);
       setQuarantineEntries(quarantineResponse);
@@ -169,6 +228,21 @@ export default function Workbench() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.role]);
+
+  useEffect(() => {
+    if (editingLibraryId || !metadataCatalog) {
+      return;
+    }
+    setForm((current) => {
+      if (current.metadataProviderOrder.length > 0 || current.imageProviderOrder.length > 0) {
+        return current;
+      }
+      return {
+        ...current,
+        ...metadataDefaultsForType(metadataCatalog, current.type),
+      };
+    });
+  }, [editingLibraryId, metadataCatalog]);
 
   async function selectDirectory(path: string, root = selectedRoot) {
     setSelectedRoot(root);
@@ -212,6 +286,9 @@ export default function Workbench() {
           scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
+          metadata_auto_fetch: form.metadataAutoFetch,
+          metadata_provider_order: form.metadataProviderOrder,
+          image_provider_order: form.imageProviderOrder,
         });
       } else {
         await api.createLibrary({
@@ -221,10 +298,14 @@ export default function Workbench() {
           scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
+          metadata_auto_fetch: form.metadataAutoFetch,
+          metadata_provider_order: form.metadataProviderOrder,
+          image_provider_order: form.imageProviderOrder,
         });
       }
       setEditingLibraryId(null);
-      setForm({ ...defaultForm });
+      setProviderConfigOpen(false);
+      setForm({ ...defaultForm, ...metadataDefaultsForType(metadataCatalog, defaultForm.type) });
       await loadData();
     } catch (err) {
       setFormError(handleMutationError(err, editingLibrary ? 'Failed to update library' : 'Failed to create library'));
@@ -241,7 +322,11 @@ export default function Workbench() {
       scanMode: library.scan_mode,
       writable: library.writable,
       importPolicy: library.import_policy,
+      metadataAutoFetch: library.metadata_auto_fetch,
+      metadataProviderOrder: [...library.metadata_provider_order],
+      imageProviderOrder: [...library.image_provider_order],
     });
+    setProviderConfigOpen(true);
     setFormError('');
     setError('');
 
@@ -259,7 +344,8 @@ export default function Workbench() {
 
   function handleCancelEdit() {
     setEditingLibraryId(null);
-    setForm({ ...defaultForm });
+    setProviderConfigOpen(false);
+    setForm({ ...defaultForm, ...metadataDefaultsForType(metadataCatalog, defaultForm.type) });
     setFormError('');
   }
 
@@ -372,23 +458,31 @@ export default function Workbench() {
   const importFileCandidates = selectedImportLibrary
     ? directoryListing?.files.filter((entry) => isSupportedImportCandidate(selectedImportLibrary.type, entry.path, false)) || []
     : [];
+  const currentProviderCatalog = metadataCatalogForType(metadataCatalog, form.type);
+  const selectedMetadataSummary = providerSelectionSummary(
+    currentProviderCatalog?.metadata_downloaders,
+    form.metadataProviderOrder,
+  );
+  const selectedImageSummary = providerSelectionSummary(currentProviderCatalog?.image_fetchers, form.imageProviderOrder);
+  const activeQuarantineCount = quarantineEntries.filter((entry) => entry.exists).length;
 
   return (
-    <div className="page-stack">
+    <div className="page-stack workbench-shell">
       <PageHeader
-        title="Workbench"
-        description="Mounted roots, library registration, users, and jobs live here while the old admin UI is retired."
+        title="Runtime overview"
+        description="Keep runtime inputs, library configuration, and background work readable in one place instead of scattering them across admin one-offs."
       />
 
-      <div className="metrics-grid">
+      <div className="metrics-grid workbench-stats-grid">
         <div className="stat-card"><p className="stat-label">Mounted roots</p><p className="stat-value">{sources.length}</p><p className="stat-meta">Container-visible roots configured at runtime</p></div>
         <div className="stat-card"><p className="stat-label">Libraries</p><p className="stat-value">{libraries.length}</p><p className="stat-meta">Registered content libraries</p></div>
         <div className="stat-card"><p className="stat-label">Jobs</p><p className="stat-value">{jobs.length}</p><p className="stat-meta">Tracked background tasks</p></div>
-        <div className="stat-card"><p className="stat-label">Quarantine</p><p className="stat-value">{quarantineEntries.filter((entry) => entry.exists).length}</p><p className="stat-meta">Entries still present under the runtime quarantine root</p></div>
+        <div className="stat-card"><p className="stat-label">Processing</p><p className="stat-value">{processingJobs.length}</p><p className="stat-meta">Derived thumbnail and text jobs recorded in runtime</p></div>
+        <div className="stat-card"><p className="stat-label">Quarantine</p><p className="stat-value">{activeQuarantineCount}</p><p className="stat-meta">Entries still present under the runtime quarantine root</p></div>
         <div className="stat-card"><p className="stat-label">Users</p><p className="stat-value">{users.length}</p><p className="stat-meta">Accounts on this instance</p></div>
       </div>
 
-      <div className="two-column-grid two-column-grid-wide">
+      <div className="workbench-primary-grid">
         <Panel title="Mounted sources" subtitle="The app only accepts library paths that live under configured media roots.">
           <LibrarySourceList
             sources={sources}
@@ -423,39 +517,45 @@ export default function Workbench() {
               <strong>{directoryListing?.path || 'Select a mounted root'}</strong>
             </div>
             {directoryListing?.directories.length ? (
-              <div className="stack-list">
-                {directoryListing.directories.map((directory) => (
-                  <button
-                    key={directory.path}
-                    type="button"
-                    className={`list-row interactive-row directory-row${selectedPath === directory.path ? ' is-selected' : ''}`}
-                    onClick={() => void selectDirectory(directory.path, selectedRoot)}
-                  >
-                    <div>
-                      <h3>{directory.name}</h3>
-                      <p>{directory.path}</p>
-                    </div>
-                    {selectedPath === directory.path ? <StatusBadge tone="info">selected</StatusBadge> : null}
-                  </button>
-                ))}
+              <div className="directory-browser-section">
+                <p className="eyebrow">Directories</p>
+                <div className="stack-list">
+                  {directoryListing.directories.map((directory) => (
+                    <button
+                      key={directory.path}
+                      type="button"
+                      className={`list-row interactive-row directory-row${selectedPath === directory.path ? ' is-selected' : ''}`}
+                      onClick={() => void selectDirectory(directory.path, selectedRoot)}
+                    >
+                      <div>
+                        <h3>{directory.name}</h3>
+                        <p>{directory.path}</p>
+                      </div>
+                      {selectedPath === directory.path ? <StatusBadge tone="info">selected</StatusBadge> : null}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : (
               <div className="mini-empty">No child directories at this level.</div>
             )}
 
             {directoryListing?.files.length ? (
-              <div className="stack-list">
-                {directoryListing.files.map((file) => (
-                  <div key={file.path} className="list-row">
-                    <div>
-                      <h3>{file.name}</h3>
-                      <p>{file.path}</p>
+              <div className="directory-browser-section">
+                <p className="eyebrow">Files</p>
+                <div className="stack-list">
+                  {directoryListing.files.map((file) => (
+                    <div key={file.path} className="list-row">
+                      <div>
+                        <h3>{file.name}</h3>
+                        <p>{file.path}</p>
+                      </div>
+                      <div className="row-meta">
+                        <span>{formatFileSize(file.size)}</span>
+                      </div>
                     </div>
-                    <div className="row-meta">
-                      <span>{formatFileSize(file.size)}</span>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             ) : null}
           </div>
@@ -488,7 +588,14 @@ export default function Workbench() {
                 className="select-input"
                 value={form.type}
                 disabled={!!editingLibrary}
-                onChange={(event) => setForm((current) => ({ ...current, type: event.target.value as Library['type'] }))}
+                onChange={(event) => {
+                  const nextType = event.target.value as Library['type'];
+                  setForm((current) => ({
+                    ...current,
+                    type: nextType,
+                    ...metadataDefaultsForType(metadataCatalog, nextType),
+                  }));
+                }}
               >
                 <option value="book">Books</option>
                 <option value="manga">Manga</option>
@@ -536,6 +643,83 @@ export default function Workbench() {
               />
               <span>Library path is writable for server-side file operations.</span>
             </label>
+
+            <label className="checkbox-row field-full">
+              <input
+                type="checkbox"
+                checked={form.metadataAutoFetch}
+                onChange={(event) => setForm((current) => ({ ...current, metadataAutoFetch: event.target.checked }))}
+              />
+              <span>Auto-fetch metadata after scans and imports. Manual refresh stays available even when this is off.</span>
+            </label>
+
+            <div className="field field-full provider-summary-card">
+              <div className="provider-summary-copy">
+                <span className="field-label">Provider priority</span>
+                <p className="provider-summary-title">Metadata {selectedMetadataSummary}</p>
+                <p className="provider-summary-line">Covers {selectedImageSummary}</p>
+              </div>
+              <button
+                type="button"
+                className="button button-secondary button-compact"
+                onClick={() => setProviderConfigOpen((current) => !current)}
+              >
+                {providerConfigOpen ? 'Hide provider priorities' : 'Configure providers'}
+              </button>
+            </div>
+            {providerConfigOpen ? (
+              <div className="field field-full provider-config-grid">
+                <ProviderOrderEditor
+                  title="Metadata downloaders"
+                  subtitle="Jellyfin-style priority order. The first enabled provider that resolves a match wins the metadata fields."
+                  available={currentProviderCatalog?.metadata_downloaders || []}
+                  selected={form.metadataProviderOrder}
+                  onToggle={(providerName, enabled) => {
+                    setForm((current) => ({
+                      ...current,
+                      metadataProviderOrder: enabled
+                        ? [...current.metadataProviderOrder, providerName]
+                        : current.metadataProviderOrder.filter((entry) => entry !== providerName),
+                    }));
+                  }}
+                  onMove={(providerName, direction) => {
+                    setForm((current) => {
+                      const index = current.metadataProviderOrder.indexOf(providerName);
+                      return {
+                        ...current,
+                        metadataProviderOrder: reorderSelection(current.metadataProviderOrder, index, direction),
+                      };
+                    });
+                  }}
+                  emptyMessage="No metadata downloaders are available for this library type on the current instance."
+                />
+
+                <ProviderOrderEditor
+                  title="Image fetchers"
+                  subtitle="Cover art is fetched separately so you can keep metadata from one source and thumbnails from another."
+                  available={currentProviderCatalog?.image_fetchers || []}
+                  selected={form.imageProviderOrder}
+                  onToggle={(providerName, enabled) => {
+                    setForm((current) => ({
+                      ...current,
+                      imageProviderOrder: enabled
+                        ? [...current.imageProviderOrder, providerName]
+                        : current.imageProviderOrder.filter((entry) => entry !== providerName),
+                    }));
+                  }}
+                  onMove={(providerName, direction) => {
+                    setForm((current) => {
+                      const index = current.imageProviderOrder.indexOf(providerName);
+                      return {
+                        ...current,
+                        imageProviderOrder: reorderSelection(current.imageProviderOrder, index, direction),
+                      };
+                    });
+                  }}
+                  emptyMessage="This library type does not currently expose remote image fetchers."
+                />
+              </div>
+            ) : null}
 
             <button type="submit" className="button button-primary" disabled={submitting || !!pathConflict}>
               {submitting ? (editingLibrary ? 'Saving…' : 'Creating…') : (editingLibrary ? 'Save changes' : 'Create library')}
@@ -711,44 +895,63 @@ export default function Workbench() {
         )}
       </Panel>
 
-      <div className="two-column-grid two-column-grid-wide">
-        <Panel title="Libraries" subtitle="The rebuilt admin baseline now covers registration, scan, and manual import targets.">
+      <div className="workbench-secondary-grid">
+        <Panel
+          title="Libraries"
+          subtitle="Registered libraries stay readable here, with provider priorities and runtime actions visible at a glance."
+        >
           {libraries.length === 0 ? (
             <EmptyState title="No libraries yet" description="Pick a mounted directory and register your first library." />
           ) : (
-            <div className="stack-list">
-              {libraries.map((library) => (
-                <div key={library.id} className="list-row">
-                  <div>
-                    <h3>{library.name}</h3>
-                    <p>{library.path}</p>
+            <div className="workbench-library-list">
+              {libraries.map((library) => {
+                const providerCatalog = metadataCatalogForType(metadataCatalog, library.type);
+                return (
+                  <div key={library.id} className="workbench-library-card">
+                    <div className="workbench-library-head">
+                      <div className="workbench-library-copy">
+                        <h3>{library.name}</h3>
+                        <p className="workbench-library-path">{library.path}</p>
+                      </div>
+                      <div className="workbench-library-actions">
+                        <button type="button" className="button button-secondary button-compact" onClick={() => void handleEditLibrary(library)}>
+                          Edit
+                        </button>
+                        <button type="button" className="button button-secondary button-compact" onClick={() => void handleScan(library)}>
+                          Scan
+                        </button>
+                        <button type="button" className="button button-danger button-compact" onClick={() => void handleDeleteLibrary(library)}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="workbench-library-meta">
+                      <StatusBadge tone="neutral">{library.type}</StatusBadge>
+                      <StatusBadge tone={library.scan_mode === 'auto' ? 'info' : 'neutral'}>{library.scan_mode}</StatusBadge>
+                      <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? 'writable' : 'read-only'}</StatusBadge>
+                      <StatusBadge tone="neutral">{library.import_policy}</StatusBadge>
+                      <StatusBadge tone={library.metadata_auto_fetch ? 'info' : 'neutral'}>
+                        {library.metadata_auto_fetch ? 'auto metadata' : 'manual metadata'}
+                      </StatusBadge>
+                    </div>
+
+                    <div className="workbench-library-provider-summary">
+                      <p><strong>Metadata</strong><span>{providerSelectionSummary(providerCatalog?.metadata_downloaders, library.metadata_provider_order)}</span></p>
+                      <p><strong>Covers</strong><span>{providerSelectionSummary(providerCatalog?.image_fetchers, library.image_provider_order)}</span></p>
+                    </div>
                   </div>
-                  <div className="row-meta row-actions">
-                    <StatusBadge tone="neutral">{library.type}</StatusBadge>
-                    <StatusBadge tone={library.scan_mode === 'auto' ? 'info' : 'neutral'}>{library.scan_mode}</StatusBadge>
-                    <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? 'writable' : 'read-only'}</StatusBadge>
-                    <StatusBadge tone="neutral">{library.import_policy}</StatusBadge>
-                    <button type="button" className="button button-secondary button-compact" onClick={() => void handleEditLibrary(library)}>
-                      Edit
-                    </button>
-                    <button type="button" className="button button-secondary button-compact" onClick={() => void handleScan(library)}>
-                      Scan
-                    </button>
-                    <button type="button" className="button button-danger button-compact" onClick={() => void handleDeleteLibrary(library)}>
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Panel>
 
-        <Panel title="Jobs" subtitle="Background work should stay visible even in the minimal web rebuild.">
+        <Panel title="Ingest jobs" subtitle="Uploads, imports, scans, and metadata refreshes stay visible instead of disappearing behind one-shot buttons.">
           <JobList
-            jobs={jobs}
-            emptyTitle="No jobs yet"
-            emptyDescription="Scan a library to create the first tracked job."
+            jobs={ingestJobs}
+            emptyTitle="No ingest jobs yet"
+            emptyDescription="Scan or upload into a library to create the first tracked ingest job."
             onRetry={(job) => {
               void handleRetryJob(job.id, job.type);
             }}
@@ -758,17 +961,31 @@ export default function Workbench() {
         </Panel>
       </div>
 
-      <Panel title="Quarantine" subtitle="Failed ingest inputs should stay inspectable even after they leave staging or the target library.">
-        <QuarantineList
-          entries={quarantineEntries}
-          emptyTitle="No quarantined inputs"
-          emptyDescription="Failed uploads or imports that need isolation will show up here."
-          onRetry={(entry) => {
-            void handleRetryJob(entry.job_id, entry.job_type);
-          }}
-          retryingJobId={retryingJobId}
-        />
-      </Panel>
+      <div className="workbench-secondary-grid">
+        <Panel title="Processing" subtitle="Derived thumbnails and text extracts now run as first-class background work under the runtime root.">
+          <JobList
+            jobs={processingJobs}
+            emptyTitle="No processing jobs yet"
+            emptyDescription="A successful scan will queue thumbnail and text extraction work when derived assets are missing or stale."
+            onRetry={(job) => {
+              void handleRetryJob(job.id, job.type);
+            }}
+            retryingJobId={retryingJobId}
+          />
+        </Panel>
+
+        <Panel title="Quarantine" subtitle="Failed ingest inputs should stay inspectable even after they leave staging or the target library.">
+          <QuarantineList
+            entries={quarantineEntries}
+            emptyTitle="No quarantined inputs"
+            emptyDescription="Failed uploads or imports that need isolation will show up here."
+            onRetry={(entry) => {
+              void handleRetryJob(entry.job_id, entry.job_type);
+            }}
+            retryingJobId={retryingJobId}
+          />
+        </Panel>
+      </div>
 
       <Panel title="Users" subtitle="User management actions will be rebuilt later; this baseline keeps account visibility in the workbench.">
         {users.length === 0 ? (
@@ -792,6 +1009,75 @@ export default function Workbench() {
       </Panel>
 
       {error ? <p className="form-error">{error}</p> : null}
+    </div>
+  );
+}
+
+function ProviderOrderEditor({
+  title,
+  subtitle,
+  available,
+  selected,
+  onToggle,
+  onMove,
+  emptyMessage,
+}: {
+  title: string;
+  subtitle: string;
+  available: MetadataProviderOption[];
+  selected: string[];
+  onToggle: (providerName: string, enabled: boolean) => void;
+  onMove: (providerName: string, direction: -1 | 1) => void;
+  emptyMessage: string;
+}) {
+  return (
+    <div className="provider-editor">
+      <div className="provider-editor-header">
+        <h4>{title}</h4>
+        <p>{subtitle}</p>
+      </div>
+
+      {available.length === 0 ? (
+        <p className="mini-empty">{emptyMessage}</p>
+      ) : (
+        <div className="stack-list">
+          {available.map((provider) => {
+            const selectedIndex = selected.indexOf(provider.name);
+            const enabled = selectedIndex >= 0;
+            return (
+              <div key={provider.name} className={`provider-row${enabled ? ' is-enabled' : ''}`}>
+                <label className="checkbox-row provider-toggle">
+                  <input
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(event) => onToggle(provider.name, event.target.checked)}
+                  />
+                  <span>{provider.label}</span>
+                </label>
+                <div className="row-meta row-actions">
+                  {enabled ? <StatusBadge tone="info">priority {selectedIndex + 1}</StatusBadge> : <StatusBadge tone="neutral">disabled</StatusBadge>}
+                  <button
+                    type="button"
+                    className="button button-secondary button-compact"
+                    disabled={!enabled || selectedIndex === 0}
+                    onClick={() => onMove(provider.name, -1)}
+                  >
+                    Up
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-secondary button-compact"
+                    disabled={!enabled || selectedIndex === selected.length - 1}
+                    onClick={() => onMove(provider.name, 1)}
+                  >
+                    Down
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

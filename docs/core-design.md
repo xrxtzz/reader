@@ -131,8 +131,8 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 - 书籍与论文 detail 已补上，但 browse -> detail -> read 还没有彻底闭环
 - 阅读 continuity、organization、metadata editing、library permissions 等能力仍未重新嵌回新壳
 - search 仍然受限于当前后端 summary schema 过薄的问题
-- workbench 已能表达 mounted roots、libraries、`scan_mode`、manual import、single-file upload、jobs 和 dedicated quarantine browser，但离成熟运维工作台还有距离
-- upload / staging / quarantine / retry 已有 v1 baseline，manual import retry 和 manga series directory fingerprint 也开始进入 ingest 主路径，但 processing 仍然没有成为稳定的一阶产品能力
+- workbench 已能表达 mounted roots、libraries、`scan_mode`、manual import、single-file upload、jobs、dedicated quarantine browser，以及 library 级 metadata / image fetcher 配置，但离成熟运维工作台还有距离
+- upload / staging / quarantine / retry 已有 v1 baseline，manual import retry 和 manga series directory fingerprint 也已进入 ingest 主路径；processing 现在有 `thumbnail` / `text_extract` 的稳定 v1，但 cancel、cleanup policy 和更细粒度编排仍未完成
 - 当前仓库里大量旧前端实现已经被移除，这是一种刻意的收敛，而不是功能完成
 
 结论很明确：

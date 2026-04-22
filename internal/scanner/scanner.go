@@ -32,9 +32,9 @@ var (
 )
 
 type metadataFetcher interface {
-	FetchBookMetadata(ctx context.Context, isbn, title string) (*metadata.BookMetadata, error)
-	FetchMangaMetadata(ctx context.Context, title, bangumiID, mangadexID string) (*metadata.MangaMetadata, error)
-	FetchPaperMetadata(ctx context.Context, doi, title string) (*metadata.PaperMetadata, error)
+	FetchBookMetadataWithOptions(ctx context.Context, isbn, title string, options metadata.FetchOptions) (*metadata.BookMetadata, error)
+	FetchMangaMetadataWithOptions(ctx context.Context, title, bangumiID, mangadexID string, options metadata.FetchOptions) (*metadata.MangaMetadata, error)
+	FetchPaperMetadataWithOptions(ctx context.Context, doi, title string, options metadata.FetchOptions) (*metadata.PaperMetadata, error)
 }
 
 type Scanner struct {
@@ -43,6 +43,7 @@ type Scanner struct {
 	search        *search.Index
 	metaSvc       metadataFetcher
 	autoFetchMeta bool
+	thumbnailRoot string
 }
 
 func New(db *sql.DB, logger *slog.Logger, searchIdx *search.Index) *Scanner {
@@ -52,6 +53,10 @@ func New(db *sql.DB, logger *slog.Logger, searchIdx *search.Index) *Scanner {
 func (s *Scanner) SetMetadataService(svc metadataFetcher, autoFetch bool) {
 	s.metaSvc = svc
 	s.autoFetchMeta = autoFetch
+}
+
+func (s *Scanner) SetThumbnailRoot(root string) {
+	s.thumbnailRoot = root
 }
 
 func (s *Scanner) ScanLibrary(lib model.Library) error {
@@ -188,8 +193,8 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 			})
 		}
 
-		if s.autoFetchMeta && s.metaSvc != nil && (isbn != "" || title != "") {
-			go s.fetchBookMetadataAsync(book.ID, isbn, title)
+		if s.autoFetchMeta && lib.MetadataAutoFetch && s.metaSvc != nil && (isbn != "" || title != "") {
+			go s.fetchBookMetadataAsync(lib, book.ID, isbn, title)
 		}
 
 		count++
@@ -203,25 +208,43 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 	return err
 }
 
-func (s *Scanner) fetchBookMetadataAsync(bookID, isbn, title string) {
+func (s *Scanner) fetchBookMetadataAsync(lib model.Library, bookID, isbn, title string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	meta, err := s.metaSvc.FetchBookMetadata(ctx, isbn, title)
+	meta, err := s.metaSvc.FetchBookMetadataWithOptions(ctx, isbn, title, metadata.FetchOptions{
+		Providers:      lib.MetadataProviderOrder,
+		ImageProviders: lib.ImageProviderOrder,
+	})
 	if err != nil || meta == nil {
 		return
 	}
 	s.log.Info("auto-fetched book metadata", "book", bookID, "source", meta.Source, "title", meta.Title)
+
+	var currentCoverPath sql.NullString
+	_ = s.db.QueryRow("SELECT COALESCE(cover_path, '') FROM books WHERE id = ?", bookID).Scan(&currentCoverPath)
+	coverPath := s.storeMetadataCover(ctx, model.LibraryTypeBook, bookID, currentCoverPath.String, meta.CoverURL)
+
 	s.db.Exec(`UPDATE books SET
 		title = CASE WHEN ? != '' THEN ? ELSE title END,
 		author = CASE WHEN ? != '' THEN ? ELSE author END,
 		publisher = CASE WHEN ? != '' THEN ? ELSE publisher END,
+		isbn = CASE WHEN ? != '' THEN ? ELSE isbn END,
 		description = CASE WHEN ? != '' THEN ? ELSE description END,
+		language = CASE WHEN ? != '' THEN ? ELSE language END,
+		publish_date = CASE WHEN ? != '' THEN ? ELSE publish_date END,
+		page_count = CASE WHEN ? > 0 THEN ? ELSE page_count END,
+		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
 		metadata_source = ?, updated_at = ? WHERE id = ? AND metadata_locked = 0`,
 		meta.Title, meta.Title,
 		meta.Author, meta.Author,
 		meta.Publisher, meta.Publisher,
+		meta.ISBN, meta.ISBN,
 		meta.Description, meta.Description,
+		meta.Language, meta.Language,
+		meta.PublishDate, meta.PublishDate,
+		meta.PageCount, meta.PageCount,
+		coverPath, coverPath,
 		meta.Source, db.Now(), bookID,
 	)
 }
@@ -388,8 +411,8 @@ func (s *Scanner) scanManga(lib model.Library) error {
 		// Set series cover from first chapter's first image
 		s.setMangaSeriesCover(seriesID)
 
-		if isNew && s.autoFetchMeta && s.metaSvc != nil {
-			go s.fetchMangaMetadataAsync(seriesID, seriesName)
+		if isNew && s.autoFetchMeta && lib.MetadataAutoFetch && s.metaSvc != nil {
+			go s.fetchMangaMetadataAsync(lib, seriesID, seriesName)
 		}
 	}
 
@@ -400,15 +423,23 @@ func (s *Scanner) scanManga(lib model.Library) error {
 	return nil
 }
 
-func (s *Scanner) fetchMangaMetadataAsync(seriesID, title string) {
+func (s *Scanner) fetchMangaMetadataAsync(lib model.Library, seriesID, title string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	meta, err := s.metaSvc.FetchMangaMetadata(ctx, title, "", "")
+	meta, err := s.metaSvc.FetchMangaMetadataWithOptions(ctx, title, "", "", metadata.FetchOptions{
+		Providers:      lib.MetadataProviderOrder,
+		ImageProviders: lib.ImageProviderOrder,
+	})
 	if err != nil || meta == nil {
 		return
 	}
 	s.log.Info("auto-fetched manga metadata", "series", seriesID, "source", meta.Source, "title", meta.Title)
+
+	var currentCoverPath sql.NullString
+	_ = s.db.QueryRow("SELECT COALESCE(cover_path, '') FROM manga_series WHERE id = ?", seriesID).Scan(&currentCoverPath)
+	coverPath := s.storeMetadataCover(ctx, model.LibraryTypeManga, seriesID, currentCoverPath.String, meta.CoverURL)
+
 	s.db.Exec(`UPDATE manga_series SET
 		title = CASE WHEN ? != '' THEN ? ELSE title END,
 		title_original = CASE WHEN ? != '' THEN ? ELSE title_original END,
@@ -416,6 +447,7 @@ func (s *Scanner) fetchMangaMetadataAsync(seriesID, title string) {
 		artist = CASE WHEN ? != '' THEN ? ELSE artist END,
 		description = CASE WHEN ? != '' THEN ? ELSE description END,
 		status = CASE WHEN ? != '' THEN ? ELSE status END,
+		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
 		metadata_source = ?, updated_at = ? WHERE id = ? AND metadata_locked = 0`,
 		meta.Title, meta.Title,
 		meta.TitleOriginal, meta.TitleOriginal,
@@ -423,6 +455,7 @@ func (s *Scanner) fetchMangaMetadataAsync(seriesID, title string) {
 		meta.Artist, meta.Artist,
 		meta.Description, meta.Description,
 		meta.Status, meta.Status,
+		coverPath, coverPath,
 		meta.Source, db.Now(), seriesID,
 	)
 }
@@ -511,8 +544,8 @@ func (s *Scanner) scanPapers(lib model.Library) error {
 			})
 		}
 
-		if s.autoFetchMeta && s.metaSvc != nil && (doi != "" || title != "") {
-			go s.fetchPaperMetadataAsync(paperID, doi, title)
+		if s.autoFetchMeta && lib.MetadataAutoFetch && s.metaSvc != nil && (doi != "" || title != "") {
+			go s.fetchPaperMetadataAsync(lib, paperID, doi, title)
 		}
 
 		count++
@@ -650,11 +683,13 @@ func (s *Scanner) purgeContentState(contentType, contentID string) {
 	_, _ = s.db.Exec("DELETE FROM shelf_items WHERE content_type = ? AND content_id = ?", contentType, contentID)
 }
 
-func (s *Scanner) fetchPaperMetadataAsync(paperID, doi, title string) {
+func (s *Scanner) fetchPaperMetadataAsync(lib model.Library, paperID, doi, title string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	meta, err := s.metaSvc.FetchPaperMetadata(ctx, doi, title)
+	meta, err := s.metaSvc.FetchPaperMetadataWithOptions(ctx, doi, title, metadata.FetchOptions{
+		Providers: lib.MetadataProviderOrder,
+	})
 	if err != nil || meta == nil {
 		return
 	}
@@ -682,6 +717,42 @@ func (s *Scanner) fetchPaperMetadataAsync(paperID, doi, title string) {
 				uuid.New().String(), paperID, a.Name, a.Affiliation, i)
 		}
 	}
+}
+
+func (s *Scanner) metadataCoverRoot() string {
+	if s.thumbnailRoot != "" {
+		return s.thumbnailRoot
+	}
+	return storage.ThumbnailRoot("")
+}
+
+func (s *Scanner) metadataCoverPath(libraryType model.LibraryType, resourceID string) string {
+	bucket := "content"
+	switch libraryType {
+	case model.LibraryTypeBook:
+		bucket = "books"
+	case model.LibraryTypeManga:
+		bucket = "manga"
+	case model.LibraryTypePaper:
+		bucket = "papers"
+	}
+	return filepath.Join(s.metadataCoverRoot(), bucket, resourceID)
+}
+
+func (s *Scanner) storeMetadataCover(ctx context.Context, libraryType model.LibraryType, resourceID, currentPath, coverURL string) string {
+	if strings.TrimSpace(coverURL) == "" {
+		return ""
+	}
+
+	downloadedPath, err := storage.DownloadRemoteImage(ctx, coverURL, filepath.Dir(s.metadataCoverPath(libraryType, resourceID)), resourceID)
+	if err != nil {
+		s.log.Warn("metadata cover download failed", "resource_id", resourceID, "library_type", libraryType, "url", coverURL, "error", err)
+		return ""
+	}
+	if currentPath != "" && currentPath != downloadedPath && storage.IsWithinRoot(currentPath, s.metadataCoverRoot()) {
+		_ = os.Remove(currentPath)
+	}
+	return downloadedPath
 }
 
 func (s *Scanner) setMangaSeriesCover(seriesID string) {

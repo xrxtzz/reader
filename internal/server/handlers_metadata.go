@@ -5,12 +5,16 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/xrxtzz/reader/internal/db"
+	"github.com/xrxtzz/reader/internal/metadata"
 	"github.com/xrxtzz/reader/internal/model"
+	"github.com/xrxtzz/reader/internal/storage"
 )
 
 const metadataRefreshTimeout = 30 * time.Second
@@ -197,7 +201,12 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 	var title string
 	var isbn sql.NullString
 	var locked int
-	err := s.db.QueryRow("SELECT title, isbn, metadata_locked FROM books WHERE id = ?", id).Scan(&title, &isbn, &locked)
+	var libraryID string
+	var currentCoverPath sql.NullString
+	err := s.db.QueryRow(
+		"SELECT title, isbn, metadata_locked, library_id, COALESCE(cover_path, '') FROM books WHERE id = ?",
+		id,
+	).Scan(&title, &isbn, &locked, &libraryID, &currentCoverPath)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("book not found")
 	}
@@ -211,7 +220,15 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), metadataRefreshTimeout)
 	defer cancel()
 
-	meta, err := s.metadata.FetchBookMetadata(ctx, isbn.String, title)
+	lib, err := s.getLibraryByID(libraryID)
+	if err != nil {
+		return fmt.Errorf("library not found")
+	}
+
+	meta, err := s.metadata.FetchBookMetadataWithOptions(ctx, isbn.String, title, metadata.FetchOptions{
+		Providers:      lib.MetadataProviderOrder,
+		ImageProviders: lib.ImageProviderOrder,
+	})
 	if err != nil {
 		return err
 	}
@@ -225,6 +242,7 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 	}); err != nil && s.log != nil {
 		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
+	coverPath := s.storeMetadataCover(ctx, lib.Type, id, currentCoverPath.String, meta.CoverURL)
 
 	_, err = s.db.Exec(`UPDATE books SET
 		title = CASE WHEN ? != '' THEN ? ELSE title END,
@@ -234,6 +252,8 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 		description = CASE WHEN ? != '' THEN ? ELSE description END,
 		language = CASE WHEN ? != '' THEN ? ELSE language END,
 		publish_date = CASE WHEN ? != '' THEN ? ELSE publish_date END,
+		page_count = CASE WHEN ? > 0 THEN ? ELSE page_count END,
+		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
 		metadata_source = ?,
 		updated_at = ?
 		WHERE id = ?`,
@@ -244,6 +264,8 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 		meta.Description, meta.Description,
 		meta.Language, meta.Language,
 		meta.PublishDate, meta.PublishDate,
+		meta.PageCount, meta.PageCount,
+		coverPath, coverPath,
 		meta.Source, db.Now(), id,
 	)
 	if err != nil {
@@ -256,8 +278,12 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 func (s *Server) refreshMangaMetadata(jobID string, id string) error {
 	var title, bangumiID, mangadexID sql.NullString
 	var locked int
-	err := s.db.QueryRow("SELECT title, bangumi_id, mangadex_id, metadata_locked FROM manga_series WHERE id = ?", id).
-		Scan(&title, &bangumiID, &mangadexID, &locked)
+	var libraryID string
+	var currentCoverPath sql.NullString
+	err := s.db.QueryRow(
+		"SELECT title, bangumi_id, mangadex_id, metadata_locked, library_id, COALESCE(cover_path, '') FROM manga_series WHERE id = ?",
+		id,
+	).Scan(&title, &bangumiID, &mangadexID, &locked, &libraryID, &currentCoverPath)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("manga not found")
 	}
@@ -271,7 +297,15 @@ func (s *Server) refreshMangaMetadata(jobID string, id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), metadataRefreshTimeout)
 	defer cancel()
 
-	meta, err := s.metadata.FetchMangaMetadata(ctx, title.String, bangumiID.String, mangadexID.String)
+	lib, err := s.getLibraryByID(libraryID)
+	if err != nil {
+		return fmt.Errorf("library not found")
+	}
+
+	meta, err := s.metadata.FetchMangaMetadataWithOptions(ctx, title.String, bangumiID.String, mangadexID.String, metadata.FetchOptions{
+		Providers:      lib.MetadataProviderOrder,
+		ImageProviders: lib.ImageProviderOrder,
+	})
 	if err != nil {
 		return err
 	}
@@ -285,6 +319,7 @@ func (s *Server) refreshMangaMetadata(jobID string, id string) error {
 	}); err != nil && s.log != nil {
 		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
+	coverPath := s.storeMetadataCover(ctx, lib.Type, id, currentCoverPath.String, meta.CoverURL)
 
 	_, err = s.db.Exec(`UPDATE manga_series SET
 		title = CASE WHEN ? != '' THEN ? ELSE title END,
@@ -293,6 +328,7 @@ func (s *Server) refreshMangaMetadata(jobID string, id string) error {
 		artist = CASE WHEN ? != '' THEN ? ELSE artist END,
 		description = CASE WHEN ? != '' THEN ? ELSE description END,
 		status = CASE WHEN ? != '' THEN ? ELSE status END,
+		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
 		metadata_source = ?,
 		updated_at = ?
 		WHERE id = ?`,
@@ -302,6 +338,7 @@ func (s *Server) refreshMangaMetadata(jobID string, id string) error {
 		meta.Artist, meta.Artist,
 		meta.Description, meta.Description,
 		meta.Status, meta.Status,
+		coverPath, coverPath,
 		meta.Source, db.Now(), id,
 	)
 	if err != nil {
@@ -315,7 +352,8 @@ func (s *Server) refreshPaperMetadata(jobID string, id string) error {
 	var title string
 	var doi sql.NullString
 	var locked int
-	err := s.db.QueryRow("SELECT title, doi, metadata_locked FROM papers WHERE id = ?", id).Scan(&title, &doi, &locked)
+	var libraryID string
+	err := s.db.QueryRow("SELECT title, doi, metadata_locked, library_id FROM papers WHERE id = ?", id).Scan(&title, &doi, &locked, &libraryID)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("paper not found")
 	}
@@ -329,7 +367,14 @@ func (s *Server) refreshPaperMetadata(jobID string, id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), metadataRefreshTimeout)
 	defer cancel()
 
-	meta, err := s.metadata.FetchPaperMetadata(ctx, doi.String, title)
+	lib, err := s.getLibraryByID(libraryID)
+	if err != nil {
+		return fmt.Errorf("library not found")
+	}
+
+	meta, err := s.metadata.FetchPaperMetadataWithOptions(ctx, doi.String, title, metadata.FetchOptions{
+		Providers: lib.MetadataProviderOrder,
+	})
 	if err != nil {
 		return err
 	}
@@ -389,4 +434,23 @@ func (s *Server) refreshPaperMetadata(jobID string, id string) error {
 	}
 
 	return nil
+}
+
+func (s *Server) storeMetadataCover(ctx context.Context, libraryType model.LibraryType, resourceID, currentPath, coverURL string) string {
+	if coverURL == "" {
+		return ""
+	}
+
+	targetDir := filepath.Join(s.thumbnailRootPath(), processingBucket(libraryType))
+	downloadedPath, err := storage.DownloadRemoteImage(ctx, coverURL, targetDir, resourceID)
+	if err != nil {
+		if s.log != nil {
+			s.log.Warn("metadata cover download failed", "resource_id", resourceID, "library_type", libraryType, "url", coverURL, "error", err)
+		}
+		return ""
+	}
+	if currentPath != "" && currentPath != downloadedPath && storage.IsWithinRoot(currentPath, s.thumbnailRootPath()) {
+		_ = os.Remove(currentPath)
+	}
+	return downloadedPath
 }

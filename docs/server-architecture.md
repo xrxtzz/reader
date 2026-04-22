@@ -39,6 +39,8 @@
   搜索索引
 - `thumbnails/`
   封面、缩略图等派生资源
+- `derived/text/`
+  提取后的全文等派生文本
 - `config/config.yaml`
   可选配置文件；如果存在，会在默认启动路径中被读取
 
@@ -48,8 +50,6 @@
   上传文件的暂存区
 - `work/jobs/`
   处理中间产物与任务工作区
-- `derived/text/`
-  提取后的全文、摘要缓存等派生文本
 - `quarantine/`
   无法识别、冲突或待人工处理的文件
 
@@ -141,6 +141,11 @@ services:
 - 容器内根路径
 - 是否允许写入
 - 使用何种导入策略
+- 是否允许扫描后自动抓取 metadata
+- library 级 metadata provider 顺序
+- library 级 image fetcher 顺序
+
+这些 metadata/image 选择不替代实例级 `metadata.providers` 配置。实例配置决定“哪些 provider 被注册”；library 配置决定“在当前 library 内按什么顺序尝试 metadata downloaders / image fetchers”。
 
 ### 4.2 Source
 
@@ -167,7 +172,8 @@ services:
 - upload 还只有 direct multipart + single-file baseline
 - staging 目前主要覆盖 `staging/uploads`，失败 upload 会转入 `quarantine/`
 - upload / manual import 已补 fingerprint conflict guard，books / papers scan 也会按 fingerprint 复用既有记录；manga series directory 也开始记录 fingerprint 并用于 duplicate / rename reconcile
-- scan / `upload` / `manual_import` / `metadata_refresh` 已补 coarse-grained stage / progress、source / target、quarantine path、failure code 和 retry baseline，但 processing 仍没有完整的细粒度 stage/progress
+- scan / `upload` / `manual_import` / `metadata_refresh` / `thumbnail` / `text_extract` 已统一进入 jobs，并补 coarse-grained stage / progress、source / target、quarantine path、failure code 和 retry baseline
+- processing v1 当前会在 scan 成功后自动补齐缺失或过期的 derived thumbnail / text 任务；缩略图会落到 `thumbnails/`，全文提取会落到 `derived/text/`
 
 ### 4.3 Import Policy
 

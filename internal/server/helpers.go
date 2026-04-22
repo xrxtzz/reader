@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 
 	"github.com/xrxtzz/reader/internal/model"
 	"github.com/xrxtzz/reader/internal/storage"
@@ -29,7 +30,23 @@ func (s *Server) SetAllowedMediaRoots(roots []string) {
 }
 
 func (s *Server) SetRuntimeRoot(root string) {
+	previous := s.runtimeRoot
 	s.runtimeRoot = storage.RuntimeRoot(root)
+	if s.thumbnailRoot == "" || s.thumbnailRoot == storage.ThumbnailRoot(previous) {
+		s.thumbnailRoot = storage.ThumbnailRoot(s.runtimeRoot)
+	}
+}
+
+func (s *Server) SetThumbnailRoot(root string) {
+	if root == "" {
+		s.thumbnailRoot = storage.ThumbnailRoot(s.runtimeRoot)
+		return
+	}
+	s.thumbnailRoot = filepath.Clean(root)
+}
+
+func (s *Server) SetMetadataAutoFetchDefault(enabled bool) {
+	s.metadataAutoFetchDefault = enabled
 }
 
 func (s *Server) SetLogger(logger *slog.Logger) {

@@ -6,6 +6,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -96,12 +100,23 @@ func TestRefreshBookMetadataQueuesJobAndUpdatesRecord(t *testing.T) {
 		t.Fatalf("insert book: %v", err)
 	}
 
+	coverServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xd9})
+	}))
+	defer coverServer.Close()
+
 	srv.metadata.RegisterBookProvider(&testBookProvider{
 		name: "test_book",
 		result: &metadata.BookMetadata{
-			Title:     "New Title",
-			Author:    "New Author",
-			Publisher: "New Publisher",
+			Title:       "New Title",
+			Author:      "New Author",
+			Publisher:   "New Publisher",
+			ISBN:        "9781234567890",
+			Language:    "zh",
+			PublishDate: "2024-01-01",
+			PageCount:   320,
+			CoverURL:    coverServer.URL + "/covers/new-title.jpg",
 		},
 	})
 
@@ -122,14 +137,109 @@ func TestRefreshBookMetadataQueuesJobAndUpdatesRecord(t *testing.T) {
 
 	waitForJobStatus(t, database, ack.JobID, model.JobStatusSucceeded)
 
-	var title, author, publisher, source string
-	err = database.QueryRow("SELECT title, author, publisher, COALESCE(metadata_source, '') FROM books WHERE id = ?", bookID).
-		Scan(&title, &author, &publisher, &source)
+	var title, author, publisher, isbn, language, publishDate, source, coverPath string
+	var pageCount int
+	err = database.QueryRow(
+		`SELECT title, author, publisher, COALESCE(isbn, ''), COALESCE(language, ''), COALESCE(publish_date, ''),
+		        COALESCE(page_count, 0), COALESCE(metadata_source, ''), COALESCE(cover_path, '')
+		   FROM books WHERE id = ?`,
+		bookID,
+	).Scan(&title, &author, &publisher, &isbn, &language, &publishDate, &pageCount, &source, &coverPath)
 	if err != nil {
 		t.Fatalf("query updated book: %v", err)
 	}
-	if title != "New Title" || author != "New Author" || publisher != "New Publisher" || source != "test_book" {
-		t.Fatalf("unexpected book metadata: title=%q author=%q publisher=%q source=%q", title, author, publisher, source)
+	if title != "New Title" || author != "New Author" || publisher != "New Publisher" || isbn != "9781234567890" || language != "zh" || publishDate != "2024-01-01" || pageCount != 320 || source != "test_book" {
+		t.Fatalf("unexpected book metadata: title=%q author=%q publisher=%q isbn=%q language=%q publish_date=%q page_count=%d source=%q", title, author, publisher, isbn, language, publishDate, pageCount, source)
+	}
+	if coverPath == "" {
+		t.Fatal("expected managed cover path to be stored")
+	}
+	if !strings.HasPrefix(coverPath, srv.thumbnailRootPath()) {
+		t.Fatalf("expected cover path %q to live under thumbnail root %q", coverPath, srv.thumbnailRootPath())
+	}
+	if _, err := os.Stat(coverPath); err != nil {
+		t.Fatalf("expected downloaded cover file to exist: %v", err)
+	}
+}
+
+func TestRefreshBookMetadataUsesSeparateImageProviderOrder(t *testing.T) {
+	srv, database, token := newMetadataRefreshTestServer(t)
+	bookLibraryID := uuid.New().String()
+	metadataOrder, err := model.EncodeProviderOrder([]string{"metadata_provider"})
+	if err != nil {
+		t.Fatalf("encode metadata order: %v", err)
+	}
+	imageOrder, err := model.EncodeProviderOrder([]string{"image_provider"})
+	if err != nil {
+		t.Fatalf("encode image order: %v", err)
+	}
+	_, err = database.Exec(
+		`INSERT INTO libraries (
+			id, name, type, path, scan_mode, writable, import_policy,
+			metadata_auto_fetch, metadata_provider_order, image_provider_order, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		bookLibraryID, "Books", model.LibraryTypeBook, filepath.Join(t.TempDir(), "books"), "manual", 0, "reference", 1, metadataOrder, imageOrder, db.Now(),
+	)
+	if err != nil {
+		t.Fatalf("insert library: %v", err)
+	}
+
+	bookID := uuid.New().String()
+	if _, err := database.Exec(
+		"INSERT INTO books (id, library_id, title, format, file_path) VALUES (?, ?, ?, ?, ?)",
+		bookID, bookLibraryID, "Ordered Title", "epub", "/tmp/ordered.epub",
+	); err != nil {
+		t.Fatalf("insert book: %v", err)
+	}
+
+	coverServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte{0x89, 0x50, 0x4e, 0x47})
+	}))
+	defer coverServer.Close()
+
+	srv.metadata.RegisterBookProvider(&testBookProvider{
+		name: "metadata_provider",
+		result: &metadata.BookMetadata{
+			Title:     "Metadata Title",
+			Author:    "Metadata Author",
+			Publisher: "Metadata Publisher",
+		},
+	})
+	srv.metadata.RegisterBookProvider(&testBookProvider{
+		name: "image_provider",
+		result: &metadata.BookMetadata{
+			Title:    "Image Title",
+			CoverURL: coverServer.URL + "/cover.png",
+		},
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/books/"+bookID+"/metadata/refresh", nil)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var ack struct {
+		JobID string `json:"job_id"`
+	}
+	decodeJSONResponse(t, resp, &ack)
+	waitForJobStatus(t, database, ack.JobID, model.JobStatusSucceeded)
+
+	var title, author, source, coverPath string
+	if err := database.QueryRow(
+		"SELECT title, author, COALESCE(metadata_source, ''), COALESCE(cover_path, '') FROM books WHERE id = ?",
+		bookID,
+	).Scan(&title, &author, &source, &coverPath); err != nil {
+		t.Fatalf("query updated book: %v", err)
+	}
+	if title != "Metadata Title" || author != "Metadata Author" || source != "metadata_provider" {
+		t.Fatalf("unexpected metadata provider application: title=%q author=%q source=%q", title, author, source)
+	}
+	if coverPath == "" {
+		t.Fatal("expected cover path from image provider")
+	}
+	if !strings.HasPrefix(coverPath, srv.thumbnailRootPath()) {
+		t.Fatalf("expected managed cover path, got %q", coverPath)
 	}
 }
 

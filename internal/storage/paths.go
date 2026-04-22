@@ -98,10 +98,22 @@ func StagingRoot(runtimeRoot string) string {
 	return filepath.Join(RuntimeRoot(runtimeRoot), "staging")
 }
 
+func ThumbnailRoot(runtimeRoot string) string {
+	return filepath.Join(RuntimeRoot(runtimeRoot), "thumbnails")
+}
+
 func UploadsRoot(runtimeRoot string) string {
 	return filepath.Join(StagingRoot(runtimeRoot), "uploads")
 }
 
 func QuarantineRoot(runtimeRoot string) string {
 	return filepath.Join(RuntimeRoot(runtimeRoot), "quarantine")
+}
+
+func DerivedRoot(runtimeRoot string) string {
+	return filepath.Join(RuntimeRoot(runtimeRoot), "derived")
+}
+
+func DerivedTextRoot(runtimeRoot string) string {
+	return filepath.Join(DerivedRoot(runtimeRoot), "text")
 }
