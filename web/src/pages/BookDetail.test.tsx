@@ -84,7 +84,7 @@ describe('BookDetail metadata refresh', () => {
     expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
     expect(screen.getAllByText('openlibrary').length).toBeGreaterThan(0);
     expect(await screen.findByText('Provider throttled the request')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Refresh metadata' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '刷新元数据' })).toBeInTheDocument();
     expect(getJobsSpy).toHaveBeenCalledWith({
       type: 'metadata_refresh',
       resourceId: 'book-1',
@@ -108,13 +108,13 @@ describe('BookDetail metadata refresh', () => {
 
     renderBookDetail();
 
-    const button = await screen.findByRole('button', { name: 'Refresh metadata' });
+    const button = await screen.findByRole('button', { name: '刷新元数据' });
     fireEvent.click(button);
 
     await waitFor(() => {
       expect(refreshSpy).toHaveBeenCalledWith('book-1');
     });
-    expect(await screen.findByText('Request accepted · job job-refresh-1')).toBeInTheDocument();
+    expect(await screen.findByText('已提交 · 任务 job-refresh-1')).toBeInTheDocument();
   });
 
   it('hides refresh controls from non-admin users', async () => {
@@ -143,15 +143,15 @@ describe('BookDetail metadata refresh', () => {
 
     expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
     expect(screen.getAllByText('openlibrary').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: 'Refresh metadata' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '刷新元数据' })).not.toBeInTheDocument();
     expect(getJobsSpy).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['epub', 'Read EPUB'],
-    ['pdf', 'Read PDF'],
-    ['txt', 'Read TXT'],
-  ] as const)('routes %s books into the dedicated reader flow', async (format, expectedLabel) => {
+    'epub',
+    'pdf',
+    'txt',
+  ] as const)('routes %s books into the dedicated reader flow', async (format) => {
     vi.spyOn(api, 'getBook').mockResolvedValue({
       ...baseBook,
       format,
@@ -167,17 +167,15 @@ describe('BookDetail metadata refresh', () => {
     renderBookDetail();
 
     expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
-    const readLinks = screen.getAllByRole('link', { name: expectedLabel });
-    expect(readLinks.length).toBeGreaterThan(0);
-    expect(readLinks[0]).toHaveAttribute('href', '/books/book-1/read');
-    expect(screen.getByText('Dedicated reader available')).toBeInTheDocument();
-    expect(screen.getByText('Detail and reading are now decoupled')).toBeInTheDocument();
+    const readLink = screen.getByRole('link', { name: '开始阅读' });
+    expect(readLink).toHaveAttribute('href', '/books/book-1/read');
+    expect(screen.getByText('未开始')).toBeInTheDocument();
   });
 
   it.each([
     {
       format: 'epub',
-      expectedProgress: '41% complete',
+      expectedProgress: '41%',
       progress: {
         content_type: 'book',
         content_id: 'book-1',
@@ -188,7 +186,7 @@ describe('BookDetail metadata refresh', () => {
     },
     {
       format: 'pdf',
-      expectedProgress: 'Page 3',
+      expectedProgress: '第 3 页',
       progress: {
         content_type: 'book',
         content_id: 'book-1',
@@ -199,7 +197,7 @@ describe('BookDetail metadata refresh', () => {
     },
     {
       format: 'txt',
-      expectedProgress: '66% complete',
+      expectedProgress: '66%',
       progress: {
         content_type: 'book',
         content_id: 'book-1',
@@ -220,8 +218,7 @@ describe('BookDetail metadata refresh', () => {
 
     expect(await screen.findByRole('heading', { name: 'Test Book' })).toBeInTheDocument();
     expect((await screen.findAllByText(expectedProgress)).length).toBeGreaterThan(0);
-    const continueLinks = screen.getAllByRole('link', { name: 'Continue reading' });
-    expect(continueLinks.length).toBeGreaterThan(0);
-    expect(continueLinks[0]).toHaveAttribute('href', '/books/book-1/read');
+    const continueLink = screen.getByRole('link', { name: '继续阅读' });
+    expect(continueLink).toHaveAttribute('href', '/books/book-1/read');
   });
 });

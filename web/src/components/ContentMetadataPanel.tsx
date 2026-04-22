@@ -14,7 +14,7 @@ async function fetchLatestMetadataRefresh(resourceId: string) {
 }
 
 function formatAckNotice(ack: MetadataRefreshAck) {
-  return ack.job_id ? `Request ${ack.status} · job ${ack.job_id}` : `Request ${ack.status}`;
+  return ack.job_id ? `已提交 · 任务 ${ack.job_id}` : `已提交 · ${ack.status}`;
 }
 
 export function ContentMetadataPanel({
@@ -54,7 +54,7 @@ export function ContentMetadataPanel({
         }
       } catch (err) {
         if (active) {
-          setJobsError(err instanceof Error ? err.message : 'Failed to load metadata refresh jobs');
+          setJobsError(err instanceof Error ? err.message : '读取刷新记录失败');
         }
       } finally {
         if (active) {
@@ -79,7 +79,7 @@ export function ContentMetadataPanel({
       const job = await fetchLatestMetadataRefresh(resourceId);
       setRecentJob(job);
     } catch (err) {
-      setRefreshError(err instanceof Error ? err.message : 'Failed to queue metadata refresh');
+      setRefreshError(err instanceof Error ? err.message : '提交刷新失败');
     } finally {
       setRefreshing(false);
     }
@@ -87,16 +87,11 @@ export function ContentMetadataPanel({
 
   return (
     <Panel
-      title="Metadata"
-      subtitle={
-        isAdmin
-          ? 'Metadata provenance and the latest refresh state stay on the detail surface for admin review.'
-          : 'Metadata provenance stays visible here while refresh controls remain admin-only.'
-      }
+      title="元数据"
       action={
         isAdmin ? (
           <button type="button" className="button button-secondary" onClick={() => void handleRefresh()} disabled={refreshing}>
-            {refreshing ? 'Queueing refresh…' : 'Refresh metadata'}
+            {refreshing ? '提交中…' : '刷新元数据'}
           </button>
         ) : null
       }
@@ -104,16 +99,16 @@ export function ContentMetadataPanel({
       <div className="detail-copy standalone-copy">
         <dl className="detail-list">
           <div>
-            <dt>Source</dt>
-            <dd>{metadataSource || 'Unknown source'}</dd>
+            <dt>来源</dt>
+            <dd>{metadataSource || '未知'}</dd>
           </div>
           {isAdmin ? (
             <>
               <div>
-                <dt>Latest refresh</dt>
+                <dt>最近刷新</dt>
                 <dd>
                   {jobsLoading ? (
-                    'Loading refresh history…'
+                    '读取中…'
                   ) : recentJob ? (
                     <span className="row-meta">
                       <StatusBadge tone={jobStatusTone(recentJob.status)}>
@@ -122,21 +117,21 @@ export function ContentMetadataPanel({
                       <span>{formatTimestamp(recentJob.updated_at)}</span>
                     </span>
                   ) : (
-                    'No metadata refresh job recorded yet.'
+                    '暂无'
                   )}
                 </dd>
               </div>
               <div>
-                <dt>Message</dt>
+                <dt>状态</dt>
                 <dd>
                   {jobsLoading
-                    ? 'Loading refresh history…'
-                    : recentJob?.message || 'No status message recorded for the latest metadata refresh job.'}
+                    ? '读取中…'
+                    : recentJob?.message || '无'}
                 </dd>
               </div>
               {ackNotice ? (
                 <div>
-                  <dt>Latest request</dt>
+                  <dt>最近请求</dt>
                   <dd>{ackNotice}</dd>
                 </div>
               ) : null}

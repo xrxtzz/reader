@@ -176,7 +176,7 @@
 | [-] | 搜索结果在打开前就足够有信息量 | E3 | 当前结果仍然过薄 |
 | [ ] | 用户可以按 facet / 条件进一步探索内容 | E3 | 未实现 |
 | [-] | 用户可以看到 continue reading | E3 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
-| [ ] | 用户可以看到 recent additions / recent activity | E3 | 未实现 |
+| [x] | 用户可以看到 recent additions / recent activity | E3 | Dashboard 已补最近加入、最近打开和阅读状态摘要，当前仍是首页级 summary，不是完整活动历史页 |
 | [ ] | 用户可以搜索全文内容 | E5 | 未实现 |
 
 ### 3.8 Content Detail
@@ -192,12 +192,12 @@
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以阅读 EPUB | E3 | Web EPUB reader 已切到独立 route，改为先拉取 archived EPUB 二进制再交给 `epub.js`；首屏 blank / reflow 触发错位和整章跳页问题已修正，当前支持目录跳转、主题/字体调节、自动/手动分栏和 CFI-based resume，剩余主要是交互打磨 |
+| [x] | 用户可以阅读 EPUB | E3 | Web EPUB reader 已切到独立 route，改为先拉取 archived EPUB 二进制再交给 `epub.js`；首屏 blank / reflow 触发错位、整章跳页以及错误翻页目标等核心问题已修正，当前支持目录跳转、主题/字体调节、自动/手动分栏和 CFI-based resume，并已有针对 `next()/prev()` 与“reflow 跟最新 CFI” 的回归测试，剩余主要是交互打磨和刷新链路稳定性持续验证 |
 | [x] | 用户可以阅读 PDF | E3 | 书籍与论文都已切到 dedicated PDF reader route，改为内容优先的 immersive reader chrome，支持 app-controlled pagination、drawer controls 和 page-based resume |
 | [x] | 用户可以阅读 TXT | E2 | 书籍 TXT 已补共享 reader route 和 scroll-ratio-based resume |
 | [x] | 用户可以阅读漫画章节 | E3 | Manga detail 已提供页面条带式阅读 |
 | [x] | 用户可以下载原始文件 | E1 | 后端已支持 |
-| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 与论文 PDF reader 已统一为内容优先、控件按需浮现、location/settings/info drawer 的 immersive shell；EPUB 也已补回 paginated + spread controls，漫画 reader 仍未收敛到同一套外壳 |
+| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 与论文 PDF reader 已统一到内容优先、顶部/底部常驻的 immersive shell；当前继续把左侧目录栏和右侧信息栏收敛为按需出现、可独立展开的边栏模型，漫画 reader 仍未收敛到同一套外壳 |
 
 ### 3.10 Reading Continuity
 
@@ -207,7 +207,7 @@
 | [x] | 系统支持批量读取阅读进度 | E1 | 已实现 |
 | [x] | 用户可以创建书签 | E2 | 已实现 |
 | [x] | 用户可以删除书签 | E1 | 已实现 |
-| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | 书籍 EPUB/PDF/TXT 已落到 `epub_cfi` / `pdf_page` / `scroll_ratio`；Web EPUB 已不再把不稳定的章节内页码当作固定页码展示，但其他内容类型和多端契约仍需继续收敛 |
+| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | 书籍 EPUB/PDF/TXT 已落到 `epub_cfi` / `pdf_page` / `scroll_ratio`；Web EPUB 已不再把不稳定的章节内页码当作固定页码展示，并补了对引擎翻页与 reflow 位置追踪的回归测试，但其他内容类型和多端契约仍需继续收敛 |
 | [-] | 用户可以从首页和详情页恢复阅读 | E2 | 书籍 EPUB/PDF/TXT 已支持从 detail 和 dashboard continue reading，但还不是跨类型完整方案 |
 
 ### 3.11 Organization
@@ -252,6 +252,7 @@
 | [x] | 用户可以登录 Web 端 | E1 | 已实现 |
 | [x] | 用户可以从 Web 端进入内容库、搜索和工作台主路径 | E1 | 新基线已提供 |
 | [x] | Web 端拥有统一的 app shell | E5 | 已完成第一版 |
+| [x] | Web 端 shell 提供全局搜索入口 | E2 | 共享 top bar 已提供全局 query field，并跳转到 Search 页带入 query |
 | [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives |
 | [-] | Web 端拥有统一的 loading / empty / error 表达 | E3 | 主要页面已统一，仍未覆盖所有未来页面 |
 
@@ -262,7 +263,7 @@
 | [x] | 首页可以进入各内容库 | E1 | 已实现 |
 | [x] | 首页是 dashboard，而不是简单入口页 | E3 | 已完成第一版 |
 | [-] | 首页可以展示 continue reading | E2 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
-| [ ] | 首页可以展示 recent additions / activity | E2 | 未实现 |
+| [x] | 首页可以展示 recent additions / activity | E2 | Dashboard 已展示 recent additions、recently opened 和阅读状态摘要，当前仍以首页 summary 为主 |
 
 ### 4.3 Admin Experience
 

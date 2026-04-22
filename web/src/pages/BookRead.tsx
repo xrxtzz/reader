@@ -3,8 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Book, ReadingProgress } from '../api/client';
-import { EmptyState, StatusBadge } from '../components/ui';
+import { EmptyState } from '../components/ui';
 import { PdfReaderSurface } from '../components/readers/PdfReaderSurface';
+import {
+  formatReaderBookmarkTime,
+  useReaderBookmarks,
+} from '../components/readers/useReaderBookmarks';
 import {
   ReaderShell,
   type ReaderNavigation,
@@ -12,14 +16,12 @@ import {
   type ReaderTheme,
 } from '../components/readers/ReaderShell';
 import {
-  buildSessionRows,
   clampPdfPage,
   isSupportedBookReaderFormat,
   parseEpubPosition,
   parsePdfPosition,
   parseTxtPosition,
   pdfProgress,
-  readerBadges,
   serializeEpubPosition,
   serializePdfPosition,
   serializeTxtPosition,
@@ -193,6 +195,10 @@ function readEpubViewport(stage: HTMLDivElement | null): EpubViewport {
   };
 }
 
+function sameEpubViewport(previous: EpubViewport, next: EpubViewport) {
+  return previous.width === next.width && previous.height === next.height;
+}
+
 function resolveEpubSpreadLayout(
   viewport: EpubViewport,
   fontScale: number,
@@ -301,7 +307,11 @@ function ThemeButtons({
 }) {
   return (
     <div className="reader-segmented-control">
-      {(['paper', 'sepia', 'night'] as const).map((theme) => (
+      {([
+        ['paper', '纸面'],
+        ['sepia', '暖棕'],
+        ['night', '夜间'],
+      ] as const).map(([theme, label]) => (
         <button
           key={theme}
           type="button"
@@ -314,7 +324,7 @@ function ThemeButtons({
           ].filter(Boolean).join(' ')}
           onClick={() => onChange(theme)}
         >
-          {theme}
+          {label}
         </button>
       ))}
     </div>
@@ -331,9 +341,9 @@ function EpubSpreadButtons({
   return (
     <div className="reader-segmented-control">
       {([
-        ['auto', 'Auto'],
-        ['single', 'Single'],
-        ['double', 'Double'],
+        ['auto', '自动'],
+        ['single', '单页'],
+        ['double', '双页'],
       ] as const).map(([mode, label]) => (
         <button
           key={mode}
@@ -352,6 +362,28 @@ function EpubSpreadButtons({
       ))}
     </div>
   );
+}
+
+function formatBookBookmarkLabel(book: Book, position: string, epubToc: FlattenedEpubTocItem[]) {
+  if (book.format === 'epub') {
+    const epubPosition = parseEpubPosition(position);
+    const sectionLabel = resolveEpubSectionLabel(epubToc, epubPosition?.href);
+    if (sectionLabel) {
+      return sectionLabel;
+    }
+    if (typeof epubPosition?.location === 'number') {
+      return `位置 ${epubPosition.location + 1}`;
+    }
+    return '已保存位置';
+  }
+
+  if (book.format === 'pdf') {
+    const pdfPosition = parsePdfPosition(position);
+    return pdfPosition ? `第 ${pdfPosition.page} 页` : '第 1 页';
+  }
+
+  const txtPosition = parseTxtPosition(position);
+  return txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}%` : '文件开头';
 }
 
 export default function BookRead() {
@@ -375,6 +407,7 @@ export default function BookRead() {
   const [pdfJumpPage, setPdfJumpPage] = useState('1');
   const [pdfZoom, setPdfZoom] = useState(1);
   const [epubToc, setEpubToc] = useState<FlattenedEpubTocItem[]>([]);
+  const [epubTocQuery, setEpubTocQuery] = useState('');
   const [epubLocationCount, setEpubLocationCount] = useState(0);
   const [epubFontScale, setEpubFontScale] = useState(1);
   const [epubSpreadPreference, setEpubSpreadPreference] = useState<EpubSpreadPreference>('auto');
@@ -387,6 +420,17 @@ export default function BookRead() {
   const [loading, setLoading] = useState(true);
   const [readerLoading, setReaderLoading] = useState(false);
   const [error, setError] = useState('');
+  const [bookmarkNote, setBookmarkNote] = useState('');
+  const epubViewportReady = epubViewport.width > 0 && epubViewport.height > 0;
+
+  const {
+    bookmarks,
+    loading: bookmarksLoading,
+    saving: bookmarksSaving,
+    error: bookmarksError,
+    addBookmark,
+    removeBookmark,
+  } = useReaderBookmarks('book', bookId);
 
   epubThemeRef.current = readerTheme;
   epubFontScaleRef.current = epubFontScale;
@@ -416,7 +460,7 @@ export default function BookRead() {
         setInitialEpubCfi(parseEpubPosition(progressResponse.position)?.cfi);
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load reader');
+          setError(err instanceof Error ? err.message : '加载阅读器失败');
         }
       } finally {
         if (active) {
@@ -484,14 +528,30 @@ export default function BookRead() {
       return undefined;
     }
 
+    const stage = stageRef.current;
+    if (!stage) {
+      return undefined;
+    }
+
     function syncViewport() {
-      setEpubViewport(readEpubViewport(stageRef.current));
+      const nextViewport = readEpubViewport(stage);
+      setEpubViewport((previous) => (sameEpubViewport(previous, nextViewport) ? previous : nextViewport));
     }
 
     syncViewport();
     window.addEventListener('resize', syncViewport);
 
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        window.removeEventListener('resize', syncViewport);
+      };
+    }
+
+    const observer = new ResizeObserver(() => syncViewport());
+    observer.observe(stage);
+
     return () => {
+      observer.disconnect();
       window.removeEventListener('resize', syncViewport);
     };
   }, [book?.format]);
@@ -502,7 +562,7 @@ export default function BookRead() {
     let rendition: Rendition | null = null;
 
     async function mountEpubReader() {
-      if (!bookId || !book || book.format !== 'epub' || !stageRef.current) {
+      if (!bookId || !book || book.format !== 'epub' || !stageRef.current || !epubViewportReady) {
         return;
       }
 
@@ -513,7 +573,7 @@ export default function BookRead() {
         const { default: openEpub } = await import('epubjs');
         const response = await fetch(authUrl(`/api/v1/books/${bookId}/stream`));
         if (!response.ok) {
-          throw new Error(`Failed to load EPUB stream (${response.status})`);
+          throw new Error(`读取 EPUB 文件失败（${response.status}）`);
         }
 
         const archiveBuffer = await response.arrayBuffer();
@@ -534,8 +594,8 @@ export default function BookRead() {
           epubFontScaleRef.current,
           epubSpreadPreferenceRef.current,
         );
-        const initialWidth = initialViewport.width > 0 ? initialViewport.width : '100%';
-        const initialHeight = initialViewport.height > 0 ? initialViewport.height : '100%';
+        const initialWidth = Math.max(initialViewport.width, 1);
+        const initialHeight = Math.max(initialViewport.height, 1);
 
         epubBook = openEpub(archiveBuffer);
         epubBookRef.current = epubBook;
@@ -609,7 +669,7 @@ export default function BookRead() {
         }).catch(() => undefined);
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to open EPUB');
+          setError(err instanceof Error ? err.message : '打开 EPUB 失败');
         }
       } finally {
         if (active) {
@@ -629,7 +689,7 @@ export default function BookRead() {
       epubBookRef.current = null;
       epubLocationRef.current = null;
     };
-  }, [book, bookId, initialEpubCfi]);
+  }, [book, bookId, epubViewportReady, initialEpubCfi]);
 
   useEffect(() => {
     if (book?.format !== 'epub' || !renditionRef.current) {
@@ -678,7 +738,7 @@ export default function BookRead() {
       try {
         const response = await fetch(authUrl(`/api/v1/books/${bookId}/stream`));
         if (!response.ok) {
-          throw new Error(`Failed to load TXT stream (${response.status})`);
+          throw new Error(`读取 TXT 文件失败（${response.status}）`);
         }
 
         const text = await response.text();
@@ -688,7 +748,7 @@ export default function BookRead() {
         setTxtContent(text);
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load TXT reader');
+          setError(err instanceof Error ? err.message : '加载 TXT 阅读器失败');
         }
       } finally {
         if (active) {
@@ -836,13 +896,13 @@ export default function BookRead() {
   }
 
   if (loading) {
-    return <div className="reader-loading-screen"><p className="muted-copy">Loading reader…</p></div>;
+    return <div className="reader-loading-screen"><p className="muted-copy">正在打开阅读器…</p></div>;
   }
 
   if (!book || !bookId) {
     return (
       <div className="reader-loading-screen">
-        <EmptyState title="Book not found" description="The reader needs a valid book record before it can open a stream." />
+        <EmptyState title="未找到书籍" description="当前书籍记录不可用，暂时无法进入阅读。" />
         {error ? <p className="form-error">{error}</p> : null}
       </div>
     );
@@ -852,17 +912,15 @@ export default function BookRead() {
     return (
       <div className="reader-loading-screen">
         <EmptyState
-          title="Reader not available"
-          description="This route currently supports EPUB, PDF, and TXT books only. Return to the detail page to use file-level access."
+          title="当前格式暂不支持阅读"
+          description="这个阅读器目前只支持 EPUB、PDF 和 TXT，请返回详情页使用文件访问入口。"
         />
         {error ? <p className="form-error">{error}</p> : null}
       </div>
     );
   }
 
-  const fileUrl = authUrl(`/api/v1/books/${bookId}/file`);
   const streamUrl = authUrl(`/api/v1/books/${bookId}/stream`);
-  const badges = readerBadges(book, progress);
   const epubPosition = parseEpubPosition(progress?.position);
   const txtPosition = parseTxtPosition(progress?.position);
   const effectivePdfPageCount = pdfPageCount || book.page_count || 0;
@@ -870,142 +928,207 @@ export default function BookRead() {
     ? pdfProgress(pdfPage, effectivePdfPageCount)
     : (progress?.progress ?? 0);
   const epubProgress = epubPosition?.percentage ?? progress?.progress ?? 0;
-  const epubSectionLabel = resolveEpubSectionLabel(epubToc, epubPosition?.href) ?? epubPosition?.href ?? 'Unknown section';
   const epubSpreadLayout = resolveEpubSpreadLayout(epubViewport, epubFontScale, epubSpreadPreference);
   const epubSpreadStatusCopy = epubSpreadPreference === 'auto'
     ? (epubSpreadLayout.effective === 'double'
-      ? 'Auto layout is using a two-page spread on this window.'
-      : 'Auto layout is keeping a single-page spread on this window.')
+      ? '当前窗口使用双页分栏。'
+      : '当前窗口保持单页分栏。')
     : (epubSpreadPreference === 'double'
-      ? 'Two-page spread is forced for this session.'
-      : 'Single-page spread is forced for this session.');
+      ? '当前会话已固定双页分栏。'
+      : '当前会话已固定单页分栏。');
+
+  const currentProgressLabel = book.format === 'epub'
+    ? (epubProgress > 0 ? `${Math.round(epubProgress * 100)}%` : '未开始')
+    : book.format === 'pdf'
+      ? (effectivePdfPageCount ? `第 ${pdfPage} / ${effectivePdfPageCount} 页` : `第 ${pdfPage} 页`)
+      : (txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}%` : '文件开头');
+  const notedBookmarks = bookmarks.filter((bookmark) => bookmark.note?.trim());
+  const filteredEpubToc = epubTocQuery.trim()
+    ? epubToc.filter((item) => item.label.toLowerCase().includes(epubTocQuery.trim().toLowerCase()))
+    : epubToc;
+
+  function currentBookmarkPosition() {
+    if (!book) {
+      return '';
+    }
+
+    if (book.format === 'epub') {
+      if (epubLocationRef.current) {
+        return serializeEpubPosition(epubLocationRef.current);
+      }
+      return progress?.position || '';
+    }
+
+    if (book.format === 'pdf') {
+      return serializePdfPosition(pdfPage);
+    }
+
+    const stage = txtStageRef.current;
+    if (stage) {
+      const maxScroll = Math.max(stage.scrollHeight - stage.clientHeight, 0);
+      const scrollRatio = maxScroll > 0 ? clampProgress(stage.scrollTop / maxScroll) : 0;
+      return serializeTxtPosition(scrollRatio);
+    }
+
+    return progress?.position || serializeTxtPosition(0);
+  }
+
+  async function goToStoredBookmark(position: string) {
+    if (!book) {
+      return;
+    }
+
+    if (book.format === 'epub') {
+      const bookmarkPosition = parseEpubPosition(position);
+      if (bookmarkPosition?.cfi && renditionRef.current) {
+        await renditionRef.current.display(bookmarkPosition.cfi);
+        return;
+      }
+      if (bookmarkPosition?.href) {
+        await goToEpubTarget(bookmarkPosition.href);
+      }
+      return;
+    }
+
+    if (book.format === 'pdf') {
+      await goToPdfPage(parsePdfPosition(position)?.page ?? 1);
+      return;
+    }
+
+    const scrollRatio = parseTxtPosition(position)?.scroll_ratio ?? 0;
+    if (!txtStageRef.current) {
+      return;
+    }
+
+    const stage = txtStageRef.current;
+    const maxScroll = Math.max(stage.scrollHeight - stage.clientHeight, 0);
+    stage.scrollTo({
+      top: maxScroll * scrollRatio,
+      behavior: 'smooth',
+    });
+  }
+
+  async function handleCreateBookmark(note = '') {
+    const position = currentBookmarkPosition();
+    if (!position) {
+      return;
+    }
+
+    const created = await addBookmark(position, note);
+    if (created) {
+      setBookmarkNote('');
+    }
+  }
 
   let readerContent: ReactNode;
   let navigation: ReaderNavigation | undefined;
-  let panels: ReaderPanel[] = [];
+  let leftPanel: ReaderPanel | undefined;
+  let rightPanels: ReaderPanel[] = [];
+  let settingsPanelContent: ReactNode;
   let surfaceStyle: CSSProperties = {
     '--reader-content-max': '82rem',
   } as CSSProperties;
 
   if (book.format === 'epub') {
-    const epubProgressLabel = epubProgress > 0 ? `${Math.round(epubProgress * 100)}% complete` : 'Start of book';
+    const epubProgressLabel = epubProgress > 0 ? `${Math.round(epubProgress * 100)}%` : '书籍开头';
 
     surfaceStyle = {
       '--reader-content-max': epubSpreadLayout.effective === 'double' ? '96rem' : '82rem',
-      '--reader-epub-height': 'clamp(24rem, calc(100vh - 15.5rem), 56rem)',
+      '--reader-epub-height': '100%',
     } as CSSProperties;
     readerContent = <div ref={stageRef} className="epub-stage" />;
     navigation = {
       mode: 'paged' as const,
       positionLabel: epubProgressLabel,
-      helperLabel: 'Use ←/→, Page Up/Down, or Space to turn pages. Press + / - to change type size, and L / S / I for drawers.',
-      previousLabel: 'Previous page',
-      nextLabel: 'Next page',
+      progressValue: epubProgress,
+      progressLabel: `${Math.round(epubProgress * 100)}%`,
+      helperLabel: '方向键 / Space 翻页，L 目录，N/B/S 右栏',
+      previousLabel: '上一页',
+      nextLabel: '下一页',
       canPrevious: true,
       canNext: true,
       onPrevious: () => stepEpubPage(-1),
       onNext: () => stepEpubPage(1),
     };
-    panels = [
-      {
-        id: 'location',
-        label: 'Location',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <dl className="reader-stat-list">
-                {buildSessionRows(book, progress, {
-                  epubLocationCount,
-                  epubSectionLabel,
-                }).map((row) => (
-                  <div key={row.label}>
-                    <dt>{row.label}</dt>
-                    <dd>{row.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Contents</h3>
-              {epubToc.length > 0 ? (
-                <div className="reader-outline-list" role="list">
-                  {epubToc.map((item) => {
-                    const isActive = isActiveEpubHref(epubPosition?.href, item.href);
+    leftPanel = {
+      id: 'location',
+      label: '目录',
+      content: (
+        <div className="reader-panel-toc-layout">
+          <section className="reader-panel-section reader-panel-section-fill">
+            {filteredEpubToc.length > 0 ? (
+              <div className="reader-outline-list" role="list">
+                {filteredEpubToc.map((item) => {
+                  const isActive = isActiveEpubHref(epubPosition?.href, item.href);
 
-                    return (
-                      <button
-                        key={`${item.href}-${item.depth}`}
-                        type="button"
-                        className={[
-                          'reader-outline-button',
-                          isActive ? 'is-active' : '',
-                        ].filter(Boolean).join(' ')}
-                        style={{ paddingInlineStart: `${1 + item.depth * 0.85}rem` }}
-                        aria-current={isActive ? 'page' : undefined}
-                        onClick={() => void goToEpubTarget(item.href)}
-                      >
-                        {item.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="reader-panel-copy">This EPUB does not expose a navigable table of contents.</p>
-              )}
-            </section>
-          </div>
-        ),
-      },
-      {
-        id: 'settings',
-        label: 'Settings',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Theme</h3>
-              <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
-            </section>
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Page layout</h3>
-              <EpubSpreadButtons value={epubSpreadPreference} onChange={setEpubSpreadPreference} />
-              <p className="reader-panel-copy">{epubSpreadStatusCopy}</p>
-            </section>
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Typography</h3>
-              <label className="reader-range-field">
-                <span>{`Type size ${Math.round(epubFontScale * 100)}%`}</span>
-                <input
-                  type="range"
-                  min="0.9"
-                  max="1.45"
-                  step="0.05"
-                  value={epubFontScale}
-                  onChange={(event) => setEpubFontScale(clampTextScale(Number(event.target.value)))}
-                />
-              </label>
-              <p className="reader-panel-copy">The reader keeps EPUB content paginated, and auto layout falls back to a single page when the window becomes too narrow or the type gets too large.</p>
-            </section>
-          </div>
-        ),
-      },
-      {
-        id: 'info',
-        label: 'Info',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <div className="context-pill-row">
-                {book.publisher ? <StatusBadge tone="neutral">{book.publisher}</StatusBadge> : null}
-                {book.metadata_source ? <StatusBadge tone="info">{book.metadata_source}</StatusBadge> : null}
+                  return (
+                    <button
+                      key={`${item.href}-${item.depth}`}
+                      type="button"
+                      className={[
+                        'reader-outline-button',
+                        `reader-outline-depth-${Math.min(item.depth, 3)}`,
+                        isActive ? 'is-active' : '',
+                      ].filter(Boolean).join(' ')}
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={() => void goToEpubTarget(item.href)}
+                    >
+                      <span className="reader-outline-label">{item.label}</span>
+                      {isActive ? <span className="reader-outline-marker" aria-hidden="true" /> : null}
+                    </button>
+                  );
+                })}
               </div>
-            </section>
-            <section className="reader-panel-section">
-              <p className="reader-panel-copy">{book.description || 'No description captured yet for this title.'}</p>
-            </section>
+            ) : (
+              <p className="reader-panel-empty">
+                {epubTocQuery.trim() ? '没有匹配的目录项。' : '当前 EPUB 没有可跳转目录。'}
+              </p>
+            )}
+          </section>
+          <div className="reader-panel-toc-footer">
+            <label className="reader-field">
+              <span className="visually-hidden">搜索目录</span>
+              <input
+                value={epubTocQuery}
+                onChange={(event) => setEpubTocQuery(event.target.value)}
+                placeholder="搜索目录"
+                aria-label="搜索目录"
+              />
+            </label>
+            <p className="reader-panel-copy">
+              {epubLocationCount > 0 ? `当前位置 ${Math.round(epubProgress * 100)}%` : '位置映射生成中…'}
+            </p>
           </div>
-        ),
-      },
-    ];
+        </div>
+      ),
+    };
+    settingsPanelContent = (
+      <div className="reader-panel-stack">
+        <section className="reader-panel-section">
+          <h3 className="reader-section-title">主题</h3>
+          <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
+        </section>
+        <section className="reader-panel-section">
+          <h3 className="reader-section-title">分页</h3>
+          <EpubSpreadButtons value={epubSpreadPreference} onChange={setEpubSpreadPreference} />
+          <p className="reader-panel-copy">{epubSpreadStatusCopy}</p>
+        </section>
+        <section className="reader-panel-section">
+          <h3 className="reader-section-title">排版</h3>
+          <label className="reader-range-field">
+            <span>{`字号 ${Math.round(epubFontScale * 100)}%`}</span>
+            <input
+              type="range"
+              min="0.9"
+              max="1.45"
+              step="0.05"
+              value={epubFontScale}
+              onChange={(event) => setEpubFontScale(clampTextScale(Number(event.target.value)))}
+            />
+          </label>
+        </section>
+      </div>
+    );
   } else if (book.format === 'pdf') {
     readerContent = (
       <PdfReaderSurface
@@ -1019,114 +1142,93 @@ export default function BookRead() {
     );
     navigation = {
       mode: 'paged' as const,
-      positionLabel: effectivePdfPageCount ? `Page ${pdfPage} / ${effectivePdfPageCount}` : `Page ${pdfPage}`,
-      helperLabel: 'Use page edges, ←/→, Page Up/Down, or Space to navigate. Press + / - to change zoom.',
-      previousLabel: 'Previous page',
-      nextLabel: 'Next page',
+      positionLabel: effectivePdfPageCount ? `第 ${pdfPage} / ${effectivePdfPageCount} 页` : `第 ${pdfPage} 页`,
+      progressValue: effectivePdfProgress,
+      progressLabel: `${Math.round(effectivePdfProgress * 100)}%`,
+      helperLabel: '方向键 / Space 翻页，B/S 右栏',
+      previousLabel: '上一页',
+      nextLabel: '下一页',
       canPrevious: pdfPage > 1,
       canNext: !effectivePdfPageCount || pdfPage < effectivePdfPageCount,
       onPrevious: () => goToPdfPage(pdfPage - 1),
       onNext: () => goToPdfPage(pdfPage + 1),
     };
-    panels = [
-      {
-        id: 'location',
-        label: 'Location',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <form
-                className="reader-inline-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void goToPdfPage(Number(pdfJumpPage));
-                }}
-              >
-                <label className="reader-field">
-                  <span>Jump to page</span>
-                  <input
-                    value={pdfJumpPage}
-                    onChange={(event) => setPdfJumpPage(event.target.value)}
-                    inputMode="numeric"
-                    aria-label="Jump to PDF page"
-                  />
-                </label>
-                <button type="submit" className="button button-primary button-compact">
-                  Go
-                </button>
-              </form>
-            </section>
-            <section className="reader-panel-section">
-              <dl className="reader-stat-list">
-                <div>
-                  <dt>Current page</dt>
-                  <dd>{effectivePdfPageCount ? `Page ${pdfPage} / ${effectivePdfPageCount}` : `Page ${pdfPage}`}</dd>
-                </div>
-                <div>
-                  <dt>Progress</dt>
-                  <dd>{`${Math.round(effectivePdfProgress * 100)}% complete`}</dd>
-                </div>
-                <div>
-                  <dt>Zoom</dt>
-                  <dd>{`${Math.round(pdfZoom * 100)}%`}</dd>
-                </div>
-              </dl>
-            </section>
-          </div>
-        ),
-      },
-      {
-        id: 'settings',
-        label: 'Settings',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Theme</h3>
-              <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
-            </section>
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Zoom</h3>
-              <label className="reader-range-field">
-                <span>{`${Math.round(pdfZoom * 100)}%`}</span>
+    leftPanel = {
+      id: 'location',
+      label: '位置',
+      content: (
+        <div className="reader-panel-stack">
+          <section className="reader-panel-section">
+            <form
+              className="reader-inline-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void goToPdfPage(Number(pdfJumpPage));
+              }}
+            >
+              <label className="reader-field">
+                <span>跳转页码</span>
                 <input
-                  type="range"
-                  min="0.75"
-                  max="1.85"
-                  step="0.05"
-                  value={pdfZoom}
-                  onChange={(event) => setPdfZoom(clampZoom(Number(event.target.value)))}
+                  value={pdfJumpPage}
+                  onChange={(event) => setPdfJumpPage(event.target.value)}
+                  inputMode="numeric"
+                  aria-label="跳转 PDF 页码"
                 />
               </label>
-              <div className="inline-actions">
-                <button type="button" className="button button-secondary button-compact" onClick={() => setPdfZoom((currentZoom) => clampZoom(currentZoom - 0.1))}>
-                  Zoom out
-                </button>
-                <button type="button" className="button button-secondary button-compact" onClick={() => setPdfZoom((currentZoom) => clampZoom(currentZoom + 0.1))}>
-                  Zoom in
-                </button>
+              <button type="submit" className="button button-primary button-compact">
+                跳转
+              </button>
+            </form>
+          </section>
+          <section className="reader-panel-section">
+            <dl className="reader-stat-list">
+              <div>
+                <dt>当前页</dt>
+                <dd>{effectivePdfPageCount ? `第 ${pdfPage} / ${effectivePdfPageCount} 页` : `第 ${pdfPage} 页`}</dd>
               </div>
-            </section>
-          </div>
-        ),
-      },
-      {
-        id: 'info',
-        label: 'Info',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <div className="context-pill-row">
-                {book.publisher ? <StatusBadge tone="neutral">{book.publisher}</StatusBadge> : null}
-                {book.metadata_source ? <StatusBadge tone="info">{book.metadata_source}</StatusBadge> : null}
+              <div>
+                <dt>进度</dt>
+                <dd>{`${Math.round(effectivePdfProgress * 100)}%`}</dd>
               </div>
-            </section>
-            <section className="reader-panel-section">
-              <p className="reader-panel-copy">{book.description || 'No description captured yet for this title.'}</p>
-            </section>
+              <div>
+                <dt>缩放</dt>
+                <dd>{`${Math.round(pdfZoom * 100)}%`}</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+      ),
+    };
+    settingsPanelContent = (
+      <div className="reader-panel-stack">
+        <section className="reader-panel-section">
+          <h3 className="reader-section-title">主题</h3>
+          <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
+        </section>
+        <section className="reader-panel-section">
+          <h3 className="reader-section-title">缩放</h3>
+          <label className="reader-range-field">
+            <span>{`${Math.round(pdfZoom * 100)}%`}</span>
+            <input
+              type="range"
+              min="0.75"
+              max="1.85"
+              step="0.05"
+              value={pdfZoom}
+              onChange={(event) => setPdfZoom(clampZoom(Number(event.target.value)))}
+            />
+          </label>
+          <div className="inline-actions">
+            <button type="button" className="button button-secondary button-compact" onClick={() => setPdfZoom((currentZoom) => clampZoom(currentZoom - 0.1))}>
+              缩小
+            </button>
+            <button type="button" className="button button-secondary button-compact" onClick={() => setPdfZoom((currentZoom) => clampZoom(currentZoom + 0.1))}>
+              放大
+            </button>
           </div>
-        ),
-      },
-    ];
+        </section>
+      </div>
+    );
   } else {
     surfaceStyle = {
       '--reader-content-max': '54rem',
@@ -1139,132 +1241,236 @@ export default function BookRead() {
         ref={txtStageRef}
         className="txt-stage"
         onScroll={handleTxtScroll}
-        aria-label="TXT reader"
+        aria-label="TXT 阅读器"
         data-testid="txt-reader-surface"
       >
-        <pre className="txt-stage-content">{txtContent || 'No text content found.'}</pre>
+        <pre className="txt-stage-content">{txtContent || '当前文件没有可显示的文本内容。'}</pre>
       </div>
     );
     navigation = {
       mode: 'scroll' as const,
-      positionLabel: txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}% read` : 'Top of file',
-      helperLabel: 'Use Space / Shift+Space or Page Down / Up to move. Press + / - to change type size.',
-      previousLabel: 'Page up',
-      nextLabel: 'Page down',
+      positionLabel: txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}%` : '文件开头',
+      progressValue: txtPosition?.scroll_ratio ?? progress?.progress ?? 0,
+      progressLabel: `${Math.round((txtPosition?.scroll_ratio ?? progress?.progress ?? 0) * 100)}%`,
+      helperLabel: 'Space / Shift+Space 滚动，N/B/S 右栏',
+      previousLabel: '上翻',
+      nextLabel: '下翻',
       canPrevious: true,
       canNext: true,
       onPrevious: () => scrollTxtByViewport(-1),
       onNext: () => scrollTxtByViewport(1),
     };
-    panels = [
-      {
-        id: 'location',
-        label: 'Location',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <dl className="reader-stat-list">
-                <div>
-                  <dt>Scroll position</dt>
-                  <dd>{txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}%` : 'Top of file'}</dd>
-                </div>
-                <div>
-                  <dt>Progress</dt>
-                  <dd>{`${Math.round((progress?.progress ?? 0) * 100)}% complete`}</dd>
-                </div>
-              </dl>
-            </section>
-          </div>
-        ),
-      },
-      {
-        id: 'settings',
-        label: 'Settings',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Theme</h3>
-              <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
-            </section>
-            <section className="reader-panel-section">
-              <h3 className="reader-section-title">Typography</h3>
-              <label className="reader-range-field">
-                <span>{`Type size ${Math.round(textScale * 100)}%`}</span>
-                <input
-                  type="range"
-                  min="0.9"
-                  max="1.45"
-                  step="0.05"
-                  value={textScale}
-                  onChange={(event) => setTextScale(clampTextScale(Number(event.target.value)))}
-                />
-              </label>
-              <label className="reader-range-field">
-                <span>{`Line height ${textLineHeight.toFixed(2)}`}</span>
-                <input
-                  type="range"
-                  min="1.45"
-                  max="2.2"
-                  step="0.05"
-                  value={textLineHeight}
-                  onChange={(event) => setTextLineHeight(clampLineHeight(Number(event.target.value)))}
-                />
-              </label>
-              <label className="reader-range-field">
-                <span>{`Column width ${textColumnWidth}rem`}</span>
-                <input
-                  type="range"
-                  min="34"
-                  max="58"
-                  step="1"
-                  value={textColumnWidth}
-                  onChange={(event) => setTextColumnWidth(clampColumnWidth(Number(event.target.value)))}
-                />
-              </label>
-            </section>
-          </div>
-        ),
-      },
-      {
-        id: 'info',
-        label: 'Info',
-        content: (
-          <div className="reader-panel-stack">
-            <section className="reader-panel-section">
-              <div className="context-pill-row">
-                {book.publisher ? <StatusBadge tone="neutral">{book.publisher}</StatusBadge> : null}
-                {book.metadata_source ? <StatusBadge tone="info">{book.metadata_source}</StatusBadge> : null}
+    leftPanel = {
+      id: 'location',
+      label: '位置',
+      content: (
+        <div className="reader-panel-stack">
+          <section className="reader-panel-section">
+            <dl className="reader-stat-list">
+              <div>
+                <dt>滚动位置</dt>
+                <dd>{txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}%` : '文件开头'}</dd>
               </div>
-            </section>
-            <section className="reader-panel-section">
-              <p className="reader-panel-copy">{book.description || 'No description captured yet for this title.'}</p>
-            </section>
-          </div>
-        ),
-      },
-    ];
+              <div>
+                <dt>进度</dt>
+                <dd>{`${Math.round((progress?.progress ?? 0) * 100)}%`}</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+      ),
+    };
+    settingsPanelContent = (
+      <div className="reader-panel-stack">
+        <section className="reader-panel-section">
+          <h3 className="reader-section-title">主题</h3>
+          <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
+        </section>
+        <section className="reader-panel-section">
+          <h3 className="reader-section-title">排版</h3>
+          <label className="reader-range-field">
+            <span>{`字号 ${Math.round(textScale * 100)}%`}</span>
+            <input
+              type="range"
+              min="0.9"
+              max="1.45"
+              step="0.05"
+              value={textScale}
+              onChange={(event) => setTextScale(clampTextScale(Number(event.target.value)))}
+            />
+          </label>
+          <label className="reader-range-field">
+            <span>{`行高 ${textLineHeight.toFixed(2)}`}</span>
+            <input
+              type="range"
+              min="1.45"
+              max="2.2"
+              step="0.05"
+              value={textLineHeight}
+              onChange={(event) => setTextLineHeight(clampLineHeight(Number(event.target.value)))}
+            />
+          </label>
+          <label className="reader-range-field">
+            <span>{`栏宽 ${textColumnWidth}rem`}</span>
+            <input
+              type="range"
+              min="34"
+              max="58"
+              step="1"
+              value={textColumnWidth}
+              onChange={(event) => setTextColumnWidth(clampColumnWidth(Number(event.target.value)))}
+            />
+          </label>
+        </section>
+      </div>
+    );
   }
+
+  const notesPanelContent = (
+    <div className="reader-panel-stack">
+      <section className="reader-panel-section">
+        <label className="reader-note-field">
+          <span>当前位置笔记</span>
+          <textarea
+            value={bookmarkNote}
+            onChange={(event) => setBookmarkNote(event.target.value)}
+            placeholder="写一句要记住的话"
+          />
+        </label>
+        <div className="inline-actions">
+          <button
+            type="button"
+            className="button button-primary button-compact"
+            onClick={() => void handleCreateBookmark(bookmarkNote.trim())}
+            disabled={!bookmarkNote.trim() || bookmarksSaving}
+          >
+            {bookmarksSaving ? '保存中…' : '保存笔记'}
+          </button>
+        </div>
+      </section>
+      <section className="reader-panel-section">
+        {bookmarksLoading ? (
+          <p className="reader-panel-copy">正在读取笔记…</p>
+        ) : notedBookmarks.length === 0 ? (
+          <p className="reader-panel-empty">还没有笔记。</p>
+        ) : (
+          <div className="reader-bookmark-list">
+            {notedBookmarks.map((bookmark) => (
+              <div key={bookmark.id} className="reader-bookmark-row">
+                <button
+                  type="button"
+                  className="reader-bookmark-main"
+                  onClick={() => void goToStoredBookmark(bookmark.position)}
+                >
+                  <div className="reader-bookmark-copy">
+                    <strong>{formatBookBookmarkLabel(book, bookmark.position, epubToc)}</strong>
+                    <p>{bookmark.note}</p>
+                    <span>{formatReaderBookmarkTime(bookmark.created_at)}</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary button-compact"
+                  onClick={() => void removeBookmark(bookmark.id)}
+                >
+                  删除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      {bookmarksError ? <p className="form-error">{bookmarksError}</p> : null}
+    </div>
+  );
+
+  const bookmarksPanelContent = (
+    <div className="reader-panel-stack">
+      <section className="reader-panel-section">
+        <div className="inline-actions">
+          <button
+            type="button"
+            className="button button-primary button-compact"
+            onClick={() => void handleCreateBookmark()}
+            disabled={bookmarksSaving}
+          >
+            {bookmarksSaving ? '保存中…' : '添加当前位置书签'}
+          </button>
+        </div>
+      </section>
+      <section className="reader-panel-section">
+        {bookmarksLoading ? (
+          <p className="reader-panel-copy">正在读取书签…</p>
+        ) : bookmarks.length === 0 ? (
+          <p className="reader-panel-empty">还没有书签。</p>
+        ) : (
+          <div className="reader-bookmark-list">
+            {bookmarks.map((bookmark) => (
+              <div key={bookmark.id} className="reader-bookmark-row">
+                <button
+                  type="button"
+                  className="reader-bookmark-main"
+                  onClick={() => void goToStoredBookmark(bookmark.position)}
+                >
+                  <div className="reader-bookmark-copy">
+                    <strong>{formatBookBookmarkLabel(book, bookmark.position, epubToc)}</strong>
+                    <p>{bookmark.note?.trim() || '无备注'}</p>
+                    <span>{formatReaderBookmarkTime(bookmark.created_at)}</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary button-compact"
+                  onClick={() => void removeBookmark(bookmark.id)}
+                >
+                  删除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      {bookmarksError ? <p className="form-error">{bookmarksError}</p> : null}
+    </div>
+  );
+
+  const readerSummary = (
+    <div className="reader-summary-card">
+      <div className="reader-summary-head">
+        <div className="reader-summary-cover">
+          {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="reader-summary-cover-fallback">{book.format.toUpperCase()}</div>}
+        </div>
+        <div className="reader-summary-copy">
+          <h3>{book.title}</h3>
+          <p>{book.author || '作者未知'}</p>
+        </div>
+      </div>
+      <dl className="reader-summary-list">
+        <div><dt>格式</dt><dd>{book.format.toUpperCase()}</dd></div>
+        <div><dt>进度</dt><dd>{currentProgressLabel}</dd></div>
+        {book.publisher ? <div><dt>出版社</dt><dd>{book.publisher}</dd></div> : null}
+        {book.page_count ? <div><dt>页数</dt><dd>{book.page_count}</dd></div> : null}
+      </dl>
+    </div>
+  );
+
+  rightPanels = [
+    { id: 'notes', label: '笔记', content: notesPanelContent },
+    { id: 'bookmarks', label: '书签', content: bookmarksPanelContent },
+    { id: 'settings', label: '设置', content: settingsPanelContent },
+  ];
 
   return (
     <ReaderShell
       title={book.title}
-      description={book.author || 'Unknown author'}
+      description={book.author || '作者未知'}
       backTo={`/books/${bookId}`}
-      badges={badges}
-      panels={panels}
+      leftPanel={leftPanel}
+      rightSummary={readerSummary}
+      rightPanels={rightPanels}
       readerTheme={readerTheme}
       navigation={navigation}
-      headerActions={(
-        <>
-          <a className="button button-secondary button-compact" href={streamUrl} target="_blank" rel="noreferrer">
-            Open original
-          </a>
-          <a className="button button-secondary button-compact" href={fileUrl}>
-            Download
-          </a>
-        </>
-      )}
-      readerLoadingCopy={readerLoading ? `Opening ${book.format.toUpperCase()}…` : undefined}
+      readerLoadingCopy={readerLoading ? `正在打开 ${book.format.toUpperCase()}…` : undefined}
       readerContent={readerContent}
       surfaceStyle={surfaceStyle}
       surfaceClassName={book.format === 'txt' ? 'reader-surface-text' : 'reader-surface-document'}

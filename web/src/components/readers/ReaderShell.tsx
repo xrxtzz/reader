@@ -1,7 +1,6 @@
-import type { CSSProperties, KeyboardEvent, MouseEvent, PropsWithChildren, ReactNode } from 'react';
+import type { CSSProperties, KeyboardEvent, PropsWithChildren, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { StatusBadge } from '../ui';
 
 export type ReaderTheme = 'paper' | 'sepia' | 'night';
 
@@ -14,6 +13,8 @@ export interface ReaderPanel {
 export interface ReaderNavigation {
   mode: 'paged' | 'scroll';
   positionLabel: string;
+  progressValue?: number;
+  progressLabel?: string;
   helperLabel?: string;
   previousLabel?: string;
   nextLabel?: string;
@@ -40,11 +41,11 @@ export function ReaderShell({
   title,
   description,
   backTo,
-  badges,
-  panels,
+  leftPanel,
+  rightSummary,
+  rightPanels = [],
   readerTheme,
   navigation,
-  headerActions,
   readerContent,
   readerStatus,
   readerLoadingCopy,
@@ -56,11 +57,11 @@ export function ReaderShell({
   title: string;
   description: string;
   backTo: string;
-  badges: string[];
-  panels: ReaderPanel[];
+  leftPanel?: ReaderPanel | null;
+  rightSummary?: ReactNode;
+  rightPanels?: ReaderPanel[];
   readerTheme: ReaderTheme;
   navigation?: ReaderNavigation;
-  headerActions?: ReactNode;
   readerContent: ReactNode;
   readerStatus?: ReactNode;
   readerLoadingCopy?: string;
@@ -69,63 +70,27 @@ export function ReaderShell({
   onReaderKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => boolean | void;
 }>) {
   const shellRef = useRef<HTMLDivElement | null>(null);
-  const hideTimerRef = useRef<number | null>(null);
-  const activePanelIdRef = useRef<string | null>(null);
+  const [leftPanelOpen, setLeftPanelOpen] = useState(false);
+  const [activeRightPanelId, setActiveRightPanelId] = useState<string | null>(null);
 
-  const [controlsVisible, setControlsVisible] = useState(true);
-  const [activePanelId, setActivePanelId] = useState<string | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const activeRightPanel = rightPanels.find((panel) => panel.id === activeRightPanelId) ?? null;
+  const anyPanelOpen = leftPanelOpen || !!activeRightPanel;
 
-  const activePanel = panels.find((panel) => panel.id === activePanelId) ?? null;
-
-  function clearHideTimer() {
-    if (hideTimerRef.current !== null) {
-      window.clearTimeout(hideTimerRef.current);
-      hideTimerRef.current = null;
-    }
+  function closePanels() {
+    setLeftPanelOpen(false);
+    setActiveRightPanelId(null);
   }
 
-  function scheduleHide() {
-    clearHideTimer();
-    if (activePanelIdRef.current) {
+  function toggleLeftPanel() {
+    if (!leftPanel) {
       return;
     }
 
-    hideTimerRef.current = window.setTimeout(() => {
-      setControlsVisible(false);
-      hideTimerRef.current = null;
-    }, 2200);
+    setLeftPanelOpen((current) => !current);
   }
 
-  function revealControls() {
-    setControlsVisible(true);
-    scheduleHide();
-  }
-
-  function togglePanel(panelId: string) {
-    setControlsVisible(true);
-    clearHideTimer();
-    const nextPanelId = activePanelId === panelId ? null : panelId;
-    activePanelIdRef.current = nextPanelId;
-    setActivePanelId(nextPanelId);
-
-    if (!nextPanelId) {
-      scheduleHide();
-    }
-  }
-
-  async function toggleFullscreen() {
-    const shell = shellRef.current;
-    if (!shell) {
-      return;
-    }
-
-    if (document.fullscreenElement === shell) {
-      await document.exitFullscreen();
-      return;
-    }
-
-    await shell.requestFullscreen();
+  function toggleRightPanel(panelId: string) {
+    setActiveRightPanelId((current) => (current === panelId ? null : panelId));
   }
 
   useEffect(() => {
@@ -135,46 +100,10 @@ export function ReaderShell({
     }
 
     const focusTimer = window.setTimeout(() => shell.focus(), 0);
-    hideTimerRef.current = window.setTimeout(() => {
-      setControlsVisible(false);
-      hideTimerRef.current = null;
-    }, 2200);
-
-    function syncFullscreenState() {
-      setIsFullscreen(document.fullscreenElement === shell);
-    }
-
-    document.addEventListener('fullscreenchange', syncFullscreenState);
     return () => {
-      clearHideTimer();
       window.clearTimeout(focusTimer);
-      document.removeEventListener('fullscreenchange', syncFullscreenState);
     };
   }, []);
-
-  useEffect(() => {
-    activePanelIdRef.current = activePanelId;
-  }, [activePanelId]);
-
-  function handleShellClick(event: MouseEvent<HTMLDivElement>) {
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    if (target?.closest('[data-reader-interactive="true"]')) {
-      return;
-    }
-
-    const selection = window.getSelection()?.toString().trim();
-    if (selection) {
-      return;
-    }
-
-    if (controlsVisible && !activePanelId) {
-      clearHideTimer();
-      setControlsVisible(false);
-      return;
-    }
-
-    revealControls();
-  }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (isEditableTarget(event.target)) {
@@ -183,7 +112,6 @@ export function ReaderShell({
 
     const customHandled = onReaderKeyDown?.(event);
     if (customHandled) {
-      revealControls();
       return;
     }
 
@@ -192,46 +120,30 @@ export function ReaderShell({
     const hasNext = !!navigation?.onNext;
 
     if (key === 'escape') {
-      event.preventDefault();
-      if (activePanelId) {
-        activePanelIdRef.current = null;
-        setActivePanelId(null);
-        revealControls();
-        return;
+      if (anyPanelOpen) {
+        event.preventDefault();
+        closePanels();
       }
-
-      if (!controlsVisible) {
-        revealControls();
-        return;
-      }
-
-      clearHideTimer();
-      setControlsVisible(false);
       return;
     }
 
-    if (key === 'l' && panels.some((panel) => panel.id === 'location')) {
+    if (key === 'l' && leftPanel) {
       event.preventDefault();
-      togglePanel('location');
+      toggleLeftPanel();
       return;
     }
 
-    if (key === 's' && panels.some((panel) => panel.id === 'settings')) {
-      event.preventDefault();
-      togglePanel('settings');
-      return;
-    }
+    const shortcutMap = new Map<string, string>([
+      ['i', 'info'],
+      ['s', 'settings'],
+      ['b', 'bookmarks'],
+      ['n', 'notes'],
+    ]);
 
-    if (key === 'i' && panels.some((panel) => panel.id === 'info')) {
+    const shortcutTarget = shortcutMap.get(key);
+    if (shortcutTarget && rightPanels.some((panel) => panel.id === shortcutTarget)) {
       event.preventDefault();
-      togglePanel('info');
-      return;
-    }
-
-    if (key === 'f') {
-      event.preventDefault();
-      void toggleFullscreen();
-      revealControls();
+      toggleRightPanel(shortcutTarget);
       return;
     }
 
@@ -249,33 +161,34 @@ export function ReaderShell({
     if (event.key === ' ' && hasNext && !event.shiftKey) {
       event.preventDefault();
       void navigation.onNext?.();
-      revealControls();
       return;
     }
 
     if (event.key === ' ' && hasPrevious && event.shiftKey) {
       event.preventDefault();
       void navigation.onPrevious?.();
-      revealControls();
       return;
     }
 
     if (hasPrevious && previousKeys.includes(key)) {
       event.preventDefault();
       void navigation.onPrevious?.();
-      revealControls();
       return;
     }
 
     if (hasNext && nextKeys.includes(key)) {
       event.preventDefault();
       void navigation.onNext?.();
-      revealControls();
     }
   }
 
   const canNavigatePaged = navigation?.mode === 'paged' && (navigation.onPrevious || navigation.onNext);
   const surfaceClasses = ['reader-surface-frame', surfaceClassName].filter(Boolean).join(' ');
+  const progressValue = navigation?.progressValue ?? null;
+  const showProgressBar = typeof progressValue === 'number' && Number.isFinite(progressValue);
+  const progressPercent = showProgressBar
+    ? Math.min(Math.max(progressValue, 0), 1)
+    : 0;
 
   return (
     <div
@@ -283,42 +196,44 @@ export function ReaderShell({
       className={[
         'reader-app',
         `reader-theme-${readerTheme}`,
-        controlsVisible ? 'reader-chrome-visible' : 'reader-chrome-hidden',
-        activePanel ? 'reader-panel-open' : '',
-        isFullscreen ? 'reader-fullscreen' : '',
+        anyPanelOpen ? 'reader-panel-open' : '',
       ].filter(Boolean).join(' ')}
-      onClick={handleShellClick}
       onKeyDown={handleKeyDown}
-      onMouseMove={revealControls}
-      onFocusCapture={revealControls}
       tabIndex={0}
     >
       <header className="reader-topbar" data-reader-interactive="true">
         <div className="reader-topbar-inner">
-          <div className="reader-topbar-group">
+          <div className="reader-topbar-side reader-topbar-side-start">
             <Link className="button button-secondary button-compact" to={backTo}>
-              Back
+              返回
             </Link>
+          </div>
+
+          <div className="reader-topbar-center">
             <div className="reader-title-block">
-              <p className="reader-kicker">Reader</p>
               <h1 className="reader-title">{title}</h1>
               <p className="reader-description">{description}</p>
             </div>
           </div>
 
-          <div className="reader-topbar-group reader-topbar-actions">
-            {badges.length > 0 ? (
-              <div className="reader-badge-row">
-                {badges.map((badge) => (
-                  <StatusBadge key={badge} tone="info">
-                    {badge}
-                  </StatusBadge>
-                ))}
-              </div>
-            ) : null}
-
+          <div className="reader-topbar-side reader-topbar-side-end">
             <div className="reader-action-row">
-              {panels.map((panel) => (
+              {leftPanel ? (
+                <button
+                  type="button"
+                  className={[
+                    'button',
+                    'button-secondary',
+                    'button-compact',
+                    'reader-toggle-button',
+                    leftPanelOpen ? 'is-active' : '',
+                  ].filter(Boolean).join(' ')}
+                  onClick={toggleLeftPanel}
+                >
+                  {leftPanel.label}
+                </button>
+              ) : null}
+              {rightPanels.map((panel) => (
                 <button
                   key={panel.id}
                   type="button"
@@ -327,86 +242,100 @@ export function ReaderShell({
                     'button-secondary',
                     'button-compact',
                     'reader-toggle-button',
-                    activePanelId === panel.id ? 'is-active' : '',
+                    activeRightPanelId === panel.id ? 'is-active' : '',
                   ].filter(Boolean).join(' ')}
-                  onClick={() => togglePanel(panel.id)}
+                  onClick={() => toggleRightPanel(panel.id)}
                 >
                   {panel.label}
                 </button>
               ))}
-              <button
-                type="button"
-                className="button button-secondary button-compact reader-toggle-button"
-                onClick={() => void toggleFullscreen()}
-              >
-                {isFullscreen ? 'Exit full screen' : 'Full screen'}
-              </button>
-              {headerActions}
             </div>
           </div>
         </div>
       </header>
 
-      <main className="reader-stage">
-        <div className={surfaceClasses} style={surfaceStyle}>
-          {canNavigatePaged ? (
-            <>
-              <button
-                type="button"
-                className="reader-edge reader-edge-previous"
-                data-reader-interactive="true"
-                aria-label={`Turn to ${String((navigation.previousLabel ?? 'previous page')).toLowerCase()}`}
-                onClick={() => void navigation.onPrevious?.()}
-                disabled={!navigation.canPrevious}
-              >
-                <span aria-hidden="true">‹</span>
-              </button>
-              <button
-                type="button"
-                className="reader-edge reader-edge-next"
-                data-reader-interactive="true"
-                aria-label={`Turn to ${String((navigation.nextLabel ?? 'next page')).toLowerCase()}`}
-                onClick={() => void navigation.onNext?.()}
-                disabled={!navigation.canNext}
-              >
-                <span aria-hidden="true">›</span>
-              </button>
-            </>
-          ) : null}
+      <div className="reader-body">
+        <main className="reader-stage">
+          <div className={surfaceClasses} style={surfaceStyle}>
+            {canNavigatePaged ? (
+              <>
+                <button
+                  type="button"
+                  className="reader-edge reader-edge-previous"
+                  data-reader-interactive="true"
+                  aria-label={navigation.previousLabel ?? '上一页'}
+                  onClick={() => void navigation.onPrevious?.()}
+                  disabled={!navigation.canPrevious}
+                >
+                  <span aria-hidden="true">‹</span>
+                </button>
+                <button
+                  type="button"
+                  className="reader-edge reader-edge-next"
+                  data-reader-interactive="true"
+                  aria-label={navigation.nextLabel ?? '下一页'}
+                  onClick={() => void navigation.onNext?.()}
+                  disabled={!navigation.canNext}
+                >
+                  <span aria-hidden="true">›</span>
+                </button>
+              </>
+            ) : null}
 
-          {readerLoadingCopy ? <p className="reader-surface-copy">{readerLoadingCopy}</p> : null}
-          {readerStatus ? <div className="reader-inline-status">{readerStatus}</div> : null}
-          <div className="reader-surface-content">
-            {readerContent}
-          </div>
-          {children ? <div className="reader-inline-feedback">{children}</div> : null}
-        </div>
-      </main>
-
-      {activePanel ? (
-        <aside className="reader-panel-drawer" data-reader-interactive="true">
-          <div className="reader-panel-header">
-            <div>
-              <p className="reader-kicker">Reader controls</p>
-              <h2 className="reader-panel-title">{activePanel.label}</h2>
+            {readerLoadingCopy ? <p className="reader-surface-copy">{readerLoadingCopy}</p> : null}
+            {readerStatus ? <div className="reader-inline-status">{readerStatus}</div> : null}
+            <div className="reader-surface-content">
+              {readerContent}
             </div>
-            <button
-              type="button"
-              className="button button-secondary button-compact"
-              onClick={() => {
-                activePanelIdRef.current = null;
-                setActivePanelId(null);
-                scheduleHide();
-              }}
-            >
-              Close
-            </button>
+            {children ? <div className="reader-inline-feedback">{children}</div> : null}
           </div>
-          <div className="reader-panel-body">
-            {activePanel.content}
-          </div>
-        </aside>
-      ) : null}
+        </main>
+
+        {leftPanel && leftPanelOpen ? (
+          <aside className="reader-panel-drawer reader-panel-drawer-left" data-reader-interactive="true">
+            <div className="reader-panel-header">
+              <h2 className="reader-panel-title">{leftPanel.label}</h2>
+              <button
+                type="button"
+                className="button button-secondary button-compact"
+                onClick={() => setLeftPanelOpen(false)}
+              >
+                关闭
+              </button>
+            </div>
+            <div className="reader-panel-body">
+              {leftPanel.content}
+            </div>
+          </aside>
+        ) : null}
+
+        {activeRightPanel ? (
+          <aside className="reader-panel-drawer reader-panel-drawer-right" data-reader-interactive="true">
+            <div className="reader-panel-header">
+              <h2 className="reader-panel-title">{activeRightPanel.label}</h2>
+              <button
+                type="button"
+                className="button button-secondary button-compact"
+                onClick={() => setActiveRightPanelId(null)}
+              >
+                关闭
+              </button>
+            </div>
+            <div className="reader-panel-body">
+              <div className="reader-drawer-stack">
+                {rightSummary ? <div className="reader-panel-summary">{rightSummary}</div> : null}
+                <div>{activeRightPanel.content}</div>
+                {navigation?.helperLabel ? (
+                  <div className="reader-panel-tip">
+                    <strong>快捷操作</strong>
+                    <p>{navigation.helperLabel}</p>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </aside>
+        ) : null}
+      </div>
 
       <footer className="reader-bottombar" data-reader-interactive="true">
         <div className="reader-bottombar-inner">
@@ -414,27 +343,42 @@ export function ReaderShell({
             <div className="reader-navigation-cluster">
               <button
                 type="button"
-                className="button button-secondary button-compact"
+                className="button button-secondary button-compact reader-navigation-button"
                 onClick={() => void navigation.onPrevious?.()}
                 disabled={!navigation.canPrevious}
               >
-                {navigation.previousLabel ?? 'Previous'}
+                {navigation.previousLabel ?? '上一页'}
               </button>
-              <p className="reader-position-pill">{navigation.positionLabel}</p>
+              <div className="reader-progress-cluster">
+                {showProgressBar ? (
+                  <div
+                    className="reader-progress-bar"
+                    role="progressbar"
+                    aria-label="阅读进度"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(progressPercent * 100)}
+                  >
+                    <span
+                      className="reader-progress-fill"
+                      style={{ width: `${progressPercent * 100}%` }}
+                    />
+                  </div>
+                ) : null}
+                <p className="reader-progress-label">
+                  {navigation.progressLabel ?? navigation.positionLabel}
+                </p>
+              </div>
               <button
                 type="button"
-                className="button button-primary button-compact"
+                className="button button-primary button-compact reader-navigation-button"
                 onClick={() => void navigation.onNext?.()}
                 disabled={!navigation.canNext}
               >
-                {navigation.nextLabel ?? 'Next'}
+                {navigation.nextLabel ?? '下一页'}
               </button>
             </div>
-          ) : <div />}
-
-          <p className="reader-helper-copy">
-            {navigation?.helperLabel || 'Move the pointer or tap the page to reveal controls.'}
-          </p>
+          ) : null}
         </div>
       </footer>
     </div>

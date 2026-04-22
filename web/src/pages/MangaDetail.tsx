@@ -38,7 +38,7 @@ export default function MangaDetail() {
         }
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load manga');
+          setError(err instanceof Error ? err.message : '读取漫画失败');
         }
       } finally {
         if (active) {
@@ -64,7 +64,7 @@ export default function MangaDetail() {
         setPages(response.pages.map((page) => authUrl(page)));
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load chapter pages');
+          setError(err instanceof Error ? err.message : '读取章节页面失败');
         }
       } finally {
         if (active) {
@@ -90,20 +90,20 @@ export default function MangaDetail() {
       setSelectedChapter(chapter);
       setPages(response.pages.map((page) => authUrl(page)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load chapter pages');
+      setError(err instanceof Error ? err.message : '读取章节页面失败');
     } finally {
       setLoadingPages(false);
     }
   }
 
   if (loading) {
-    return <div className="page-stack"><p className="muted-copy">Loading series…</p></div>;
+    return <div className="page-stack"><p className="muted-copy">正在载入漫画…</p></div>;
   }
 
   if (!series) {
     return (
       <div className="page-stack">
-        <EmptyState title="Series not found" description="This series may have been removed or the library may need another scan." />
+        <EmptyState title="未找到系列" description="可能已删除，或需要重新扫描。" />
         {error ? <p className="form-error">{error}</p> : null}
       </div>
     );
@@ -113,28 +113,28 @@ export default function MangaDetail() {
     <div className="page-stack">
       <PageHeader
         title={series.title}
-        description={series.author || series.artist || 'Unknown creators'}
+        description={series.author || series.artist || '作者未知'}
       />
 
       <div className="detail-grid detail-grid-wide">
-        <Panel title="Series overview" subtitle="Manga now gets a single stable detail surface with chapter context and page-strip reading.">
+        <Panel title="概览">
           <div className="detail-hero">
             <div className="detail-cover">
-              {series.cover_url ? <img src={authUrl(series.cover_url)} alt={series.title} /> : <div className="cover-fallback">Manga</div>}
+              {series.cover_url ? <img src={authUrl(series.cover_url)} alt={series.title} /> : <div className="cover-fallback">漫画</div>}
             </div>
             <div className="detail-copy">
               <div className="context-pill-row">
-                <StatusBadge tone="neutral">{series.chapter_count} chapters</StatusBadge>
+                <StatusBadge tone="neutral">{series.chapter_count} 章</StatusBadge>
                 {series.status ? <StatusBadge tone="neutral">{series.status}</StatusBadge> : null}
               </div>
-              <p className="detail-text">{series.description || 'No description captured yet for this series.'}</p>
+              <p className="detail-text">{series.description || '暂无简介。'}</p>
             </div>
           </div>
         </Panel>
 
-        <Panel title="Chapters" subtitle="Select a chapter to load its page strip on the right.">
+        <Panel title="章节">
           {chapters.length === 0 ? (
-            <EmptyState title="No chapters found" description="The scanner has not extracted any readable chapters yet." />
+            <EmptyState title="暂无章节" description="还没有可阅读的章节。" />
           ) : (
             <div className="chapter-list">
               {chapters.map((chapter) => (
@@ -153,14 +153,11 @@ export default function MangaDetail() {
         </Panel>
       </div>
 
-      <Panel
-        title={selectedChapter ? selectedChapter.title || `Chapter ${selectedChapter.chapter_number}` : 'Page preview'}
-        subtitle="A minimal vertical page-strip reader replaces the previous custom manga route stack."
-      >
+      <Panel title={selectedChapter ? selectedChapter.title || `第 ${selectedChapter.chapter_number} 章` : '页面预览'}>
         {loadingPages ? (
-          <p className="muted-copy">Loading chapter pages…</p>
+          <p className="muted-copy">正在载入页面…</p>
         ) : pages.length === 0 ? (
-          <EmptyState title="No pages loaded" description="Select a chapter to render its page strip." />
+          <EmptyState title="暂无页面" description="选择章节后会显示在这里。" />
         ) : (
           <div className="page-strip">
             {pages.map((page, index) => (

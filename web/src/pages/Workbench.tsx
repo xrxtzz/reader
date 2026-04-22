@@ -469,8 +469,8 @@ export default function Workbench() {
   return (
     <div className="page-stack workbench-shell">
       <PageHeader
-        title="Runtime overview"
-        description="Keep runtime inputs, library configuration, and background work readable in one place instead of scattering them across admin one-offs."
+        title="Workbench"
+        description="Keep mounts, library configuration, ingest flow, and background work readable in one place instead of scattering them across admin dead ends."
       />
 
       <div className="metrics-grid workbench-stats-grid">
@@ -987,7 +987,7 @@ export default function Workbench() {
         </Panel>
       </div>
 
-      <Panel title="Users" subtitle="User management actions will be rebuilt later; this baseline keeps account visibility in the workbench.">
+      <Panel title="Users" subtitle="Account visibility stays here even before richer membership and permission controls arrive.">
         {users.length === 0 ? (
           <EmptyState title="No users found" description="User records are empty on this instance." />
         ) : (

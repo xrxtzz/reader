@@ -42,12 +42,34 @@ export default function Login() {
     <div className="auth-page">
       <div className="auth-panel">
         <div className="auth-copy">
-          <p className="eyebrow">Self-hosted reading service</p>
-          <h1>Sign in to your reading workstation</h1>
-          <p>
-            This web client is intentionally reset to a cleaner baseline. It now focuses on shell,
-            collections, detail surfaces, search, and workbench flows.
-          </p>
+          <div className="brand-lockup auth-brand">
+            <div className="brand-mark" aria-hidden="true">
+              <span>XR</span>
+            </div>
+            <div className="brand-copy">
+              <p className="eyebrow">Self-hosted reading service</p>
+              <h1>Sign in to your reading workstation</h1>
+              <p>
+                A calmer web surface for personal books, manga, and papers. Reading stays focused; ingest and runtime
+                operations stay legible.
+              </p>
+            </div>
+          </div>
+
+          <div className="auth-principles">
+            <div className="auth-principle">
+              <h2>Quiet</h2>
+              <p>Paper-toned surfaces, readable typography, and low-noise navigation.</p>
+            </div>
+            <div className="auth-principle">
+              <h2>Structured</h2>
+              <p>Stable paths for dashboard, collections, detail, reader, and workbench.</p>
+            </div>
+            <div className="auth-principle">
+              <h2>Operable</h2>
+              <p>Mounted sources, jobs, and metadata flow stay visible instead of hidden behind one-off actions.</p>
+            </div>
+          </div>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>

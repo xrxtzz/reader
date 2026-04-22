@@ -3,8 +3,12 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Paper, ReadingProgress } from '../api/client';
-import { ReaderShell, type ReaderTheme } from '../components/readers/ReaderShell';
 import { PdfReaderSurface } from '../components/readers/PdfReaderSurface';
+import { ReaderShell, type ReaderTheme } from '../components/readers/ReaderShell';
+import {
+  formatReaderBookmarkTime,
+  useReaderBookmarks,
+} from '../components/readers/useReaderBookmarks';
 import { EmptyState, StatusBadge } from '../components/ui';
 import {
   clampPdfPage,
@@ -45,7 +49,11 @@ function ThemeButtons({
 }) {
   return (
     <div className="reader-segmented-control">
-      {(['paper', 'sepia', 'night'] as const).map((theme) => (
+      {([
+        ['paper', '纸面'],
+        ['sepia', '暖棕'],
+        ['night', '夜间'],
+      ] as const).map(([theme, label]) => (
         <button
           key={theme}
           type="button"
@@ -58,7 +66,7 @@ function ThemeButtons({
           ].filter(Boolean).join(' ')}
           onClick={() => onChange(theme)}
         >
-          {theme}
+          {label}
         </button>
       ))}
     </div>
@@ -76,6 +84,16 @@ export default function PaperRead() {
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>('paper');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [bookmarkNote, setBookmarkNote] = useState('');
+
+  const {
+    bookmarks,
+    loading: bookmarksLoading,
+    saving: bookmarksSaving,
+    error: bookmarksError,
+    addBookmark,
+    removeBookmark,
+  } = useReaderBookmarks('paper', paperId);
 
   useEffect(() => {
     let active = true;
@@ -103,7 +121,7 @@ export default function PaperRead() {
         setPageInput(String(restoredPage));
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load reader');
+          setError(err instanceof Error ? err.message : '加载阅读器失败');
         }
       } finally {
         if (active) {
@@ -163,20 +181,20 @@ export default function PaperRead() {
   }
 
   if (loading) {
-    return <div className="reader-loading-screen"><p className="muted-copy">Loading paper reader…</p></div>;
+    return <div className="reader-loading-screen"><p className="muted-copy">正在打开论文阅读器…</p></div>;
   }
 
   if (!paper || !paperId) {
     return (
       <div className="reader-loading-screen">
-        <EmptyState title="Paper not found" description="The reader needs a valid paper record before it can open the PDF." />
+        <EmptyState title="未找到论文" description="当前论文记录不可用，暂时无法进入阅读。" />
         {error ? <p className="form-error">{error}</p> : null}
       </div>
     );
   }
 
   const streamUrl = authUrl(`/api/v1/papers/${paperId}/stream`);
-  const fileUrl = authUrl(`/api/v1/papers/${paperId}/file`);
+  const authorsLabel = paper.authors?.map((author) => author.name).join(', ') || '作者未知';
   const effectivePageCount = pageCount || 0;
   const effectiveProgress = effectivePageCount
     ? pdfProgress(page, effectivePageCount)
@@ -184,138 +202,264 @@ export default function PaperRead() {
   const surfaceStyle = {
     '--reader-content-max': '82rem',
   } as CSSProperties;
+  const currentProgressLabel = effectivePageCount
+    ? `第 ${page} / ${effectivePageCount} 页`
+    : `第 ${page} 页`;
+  const notedBookmarks = bookmarks.filter((bookmark) => bookmark.note?.trim());
+
+  async function goToStoredBookmark(position: string) {
+    await persistPage(parsePdfPosition(position)?.page ?? 1);
+  }
+
+  async function handleCreateBookmark(note = '') {
+    const created = await addBookmark(serializePdfPosition(page), note);
+    if (created) {
+      setBookmarkNote('');
+    }
+  }
+
+  const leftPanel = {
+    id: 'location',
+    label: '位置',
+    content: (
+      <div className="reader-panel-stack">
+        <section className="reader-panel-section">
+          <form
+            className="reader-inline-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void persistPage(Number(pageInput));
+            }}
+          >
+            <label className="reader-field">
+              <span>跳转页码</span>
+              <input
+                value={pageInput}
+                onChange={(event) => setPageInput(event.target.value)}
+                inputMode="numeric"
+                aria-label="跳转论文页码"
+              />
+            </label>
+            <button type="submit" className="button button-primary button-compact">
+              跳转
+            </button>
+          </form>
+        </section>
+        <section className="reader-panel-section">
+          <dl className="reader-stat-list">
+            <div>
+              <dt>当前页</dt>
+              <dd>{currentProgressLabel}</dd>
+            </div>
+            <div>
+              <dt>进度</dt>
+              <dd>{`${Math.round(effectiveProgress * 100)}%`}</dd>
+            </div>
+            <div>
+              <dt>DOI</dt>
+              <dd>{paper.doi || '未记录'}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    ),
+  };
+
+  const settingsPanelContent = (
+    <div className="reader-panel-stack">
+      <section className="reader-panel-section">
+        <h3 className="reader-section-title">主题</h3>
+        <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
+      </section>
+      <section className="reader-panel-section">
+        <h3 className="reader-section-title">缩放</h3>
+        <label className="reader-range-field">
+          <span>{`${Math.round(zoom * 100)}%`}</span>
+          <input
+            type="range"
+            min="0.75"
+            max="1.85"
+            step="0.05"
+            value={zoom}
+            onChange={(event) => setZoom(clampZoom(Number(event.target.value)))}
+          />
+        </label>
+        <div className="inline-actions">
+          <button type="button" className="button button-secondary button-compact" onClick={() => setZoom((currentZoom) => clampZoom(currentZoom - 0.1))}>
+            缩小
+          </button>
+          <button type="button" className="button button-secondary button-compact" onClick={() => setZoom((currentZoom) => clampZoom(currentZoom + 0.1))}>
+            放大
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+
+  const notesPanelContent = (
+    <div className="reader-panel-stack">
+      <section className="reader-panel-section">
+        <label className="reader-note-field">
+          <span>当前位置笔记</span>
+          <textarea
+            value={bookmarkNote}
+            onChange={(event) => setBookmarkNote(event.target.value)}
+            placeholder="记下一句关键结论"
+          />
+        </label>
+        <div className="inline-actions">
+          <button
+            type="button"
+            className="button button-primary button-compact"
+            onClick={() => void handleCreateBookmark(bookmarkNote.trim())}
+            disabled={!bookmarkNote.trim() || bookmarksSaving}
+          >
+            {bookmarksSaving ? '保存中…' : '保存笔记'}
+          </button>
+        </div>
+      </section>
+      <section className="reader-panel-section">
+        {bookmarksLoading ? (
+          <p className="reader-panel-copy">正在读取笔记…</p>
+        ) : notedBookmarks.length === 0 ? (
+          <p className="reader-panel-empty">还没有笔记。</p>
+        ) : (
+          <div className="reader-bookmark-list">
+            {notedBookmarks.map((bookmark) => (
+              <div key={bookmark.id} className="reader-bookmark-row">
+                <button
+                  type="button"
+                  className="reader-bookmark-main"
+                  onClick={() => void goToStoredBookmark(bookmark.position)}
+                >
+                  <div className="reader-bookmark-copy">
+                    <strong>{`第 ${parsePdfPosition(bookmark.position)?.page ?? 1} 页`}</strong>
+                    <p>{bookmark.note}</p>
+                    <span>{formatReaderBookmarkTime(bookmark.created_at)}</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary button-compact"
+                  onClick={() => void removeBookmark(bookmark.id)}
+                >
+                  删除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      {bookmarksError ? <p className="form-error">{bookmarksError}</p> : null}
+    </div>
+  );
+
+  const bookmarksPanelContent = (
+    <div className="reader-panel-stack">
+      <section className="reader-panel-section">
+        <div className="inline-actions">
+          <button
+            type="button"
+            className="button button-primary button-compact"
+            onClick={() => void handleCreateBookmark()}
+            disabled={bookmarksSaving}
+          >
+            {bookmarksSaving ? '保存中…' : '添加当前位置书签'}
+          </button>
+        </div>
+      </section>
+      <section className="reader-panel-section">
+        {bookmarksLoading ? (
+          <p className="reader-panel-copy">正在读取书签…</p>
+        ) : bookmarks.length === 0 ? (
+          <p className="reader-panel-empty">还没有书签。</p>
+        ) : (
+          <div className="reader-bookmark-list">
+            {bookmarks.map((bookmark) => (
+              <div key={bookmark.id} className="reader-bookmark-row">
+                <button
+                  type="button"
+                  className="reader-bookmark-main"
+                  onClick={() => void goToStoredBookmark(bookmark.position)}
+                >
+                  <div className="reader-bookmark-copy">
+                    <strong>{`第 ${parsePdfPosition(bookmark.position)?.page ?? 1} 页`}</strong>
+                    <p>{bookmark.note?.trim() || '无备注'}</p>
+                    <span>{formatReaderBookmarkTime(bookmark.created_at)}</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="button button-secondary button-compact"
+                  onClick={() => void removeBookmark(bookmark.id)}
+                >
+                  删除
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      {bookmarksError ? <p className="form-error">{bookmarksError}</p> : null}
+    </div>
+  );
+
+  const readerSummary = (
+    <div className="reader-summary-card">
+      <div className="reader-summary-head">
+        <div className="reader-summary-cover">
+          {paper.cover_url ? <img src={authUrl(paper.cover_url)} alt={paper.title} /> : <div className="reader-summary-cover-fallback">PDF</div>}
+        </div>
+        <div className="reader-summary-copy">
+          <h3>{paper.title}</h3>
+          <p>{authorsLabel}</p>
+        </div>
+      </div>
+      <dl className="reader-summary-list">
+        <div><dt>进度</dt><dd>{currentProgressLabel}</dd></div>
+        {paper.venue ? <div><dt>会议 / 期刊</dt><dd>{paper.venue}</dd></div> : null}
+        {paper.year ? <div><dt>年份</dt><dd>{paper.year}</dd></div> : null}
+        {paper.doi ? <div><dt>DOI</dt><dd>{paper.doi}</dd></div> : null}
+      </dl>
+      {(paper.venue || paper.metadata_source) ? (
+        <div className="context-pill-row">
+          {paper.venue ? <StatusBadge tone="neutral">{paper.venue}</StatusBadge> : null}
+          {paper.metadata_source ? <StatusBadge tone="info">{paper.metadata_source}</StatusBadge> : null}
+        </div>
+      ) : null}
+      {paper.abstract ? <p className="reader-panel-copy">{paper.abstract}</p> : null}
+    </div>
+  );
+
+  const rightPanels = [
+    { id: 'notes', label: '笔记', content: notesPanelContent },
+    { id: 'bookmarks', label: '书签', content: bookmarksPanelContent },
+    { id: 'settings', label: '设置', content: settingsPanelContent },
+  ];
 
   return (
     <ReaderShell
       title={paper.title}
-      description={paper.authors?.map((author) => author.name).join(', ') || 'Unknown authors'}
+      description={authorsLabel}
       backTo={`/papers/${paperId}`}
-      badges={[
-        'PDF',
-        paper.year ? String(paper.year) : '',
-        effectiveProgress ? `${Math.round(effectiveProgress * 100)}% complete` : '',
-      ].filter(Boolean)}
-      panels={[
-        {
-          id: 'location',
-          label: 'Location',
-          content: (
-            <div className="reader-panel-stack">
-              <section className="reader-panel-section">
-                <form
-                  className="reader-inline-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void persistPage(Number(pageInput));
-                  }}
-                >
-                  <label className="reader-field">
-                    <span>Jump to page</span>
-                    <input
-                      value={pageInput}
-                      onChange={(event) => setPageInput(event.target.value)}
-                      inputMode="numeric"
-                      aria-label="Jump to paper page"
-                    />
-                  </label>
-                  <button type="submit" className="button button-primary button-compact">
-                    Go
-                  </button>
-                </form>
-              </section>
-              <section className="reader-panel-section">
-                <dl className="reader-stat-list">
-                  <div>
-                    <dt>Current page</dt>
-                    <dd>{effectivePageCount ? `Page ${page} / ${effectivePageCount}` : `Page ${page}`}</dd>
-                  </div>
-                  <div>
-                    <dt>Progress</dt>
-                    <dd>{`${Math.round(effectiveProgress * 100)}% complete`}</dd>
-                  </div>
-                  <div>
-                    <dt>DOI</dt>
-                    <dd>{paper.doi || 'Not set'}</dd>
-                  </div>
-                </dl>
-              </section>
-            </div>
-          ),
-        },
-        {
-          id: 'settings',
-          label: 'Settings',
-          content: (
-            <div className="reader-panel-stack">
-              <section className="reader-panel-section">
-                <h3 className="reader-section-title">Theme</h3>
-                <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
-              </section>
-              <section className="reader-panel-section">
-                <h3 className="reader-section-title">Zoom</h3>
-                <label className="reader-range-field">
-                  <span>{`${Math.round(zoom * 100)}%`}</span>
-                  <input
-                    type="range"
-                    min="0.75"
-                    max="1.85"
-                    step="0.05"
-                    value={zoom}
-                    onChange={(event) => setZoom(clampZoom(Number(event.target.value)))}
-                  />
-                </label>
-                <div className="inline-actions">
-                  <button type="button" className="button button-secondary button-compact" onClick={() => setZoom((currentZoom) => clampZoom(currentZoom - 0.1))}>
-                    Zoom out
-                  </button>
-                  <button type="button" className="button button-secondary button-compact" onClick={() => setZoom((currentZoom) => clampZoom(currentZoom + 0.1))}>
-                    Zoom in
-                  </button>
-                </div>
-              </section>
-            </div>
-          ),
-        },
-        {
-          id: 'info',
-          label: 'Info',
-          content: (
-            <div className="reader-panel-stack">
-              <section className="reader-panel-section">
-                <div className="context-pill-row">
-                  {paper.venue ? <StatusBadge tone="neutral">{paper.venue}</StatusBadge> : null}
-                  {paper.metadata_source ? <StatusBadge tone="info">{paper.metadata_source}</StatusBadge> : null}
-                </div>
-              </section>
-              <section className="reader-panel-section">
-                <p className="reader-panel-copy">{paper.abstract || 'No abstract captured yet for this paper.'}</p>
-              </section>
-            </div>
-          ),
-        },
-      ]}
+      leftPanel={leftPanel}
+      rightSummary={readerSummary}
+      rightPanels={rightPanels}
       readerTheme={readerTheme}
       navigation={{
         mode: 'paged',
-        positionLabel: effectivePageCount ? `Page ${page} / ${effectivePageCount}` : `Page ${page}`,
-        helperLabel: 'Use page edges, ←/→, Page Up/Down, or Space to navigate. Press + / - to change zoom.',
-        previousLabel: 'Previous page',
-        nextLabel: 'Next page',
+        positionLabel: currentProgressLabel,
+        progressValue: effectiveProgress,
+        progressLabel: `${Math.round(effectiveProgress * 100)}%`,
+        helperLabel: '方向键 / Space 翻页，B/N/S 右栏',
+        previousLabel: '上一页',
+        nextLabel: '下一页',
         canPrevious: page > 1,
         canNext: !effectivePageCount || page < effectivePageCount,
         onPrevious: () => persistPage(page - 1),
         onNext: () => persistPage(page + 1),
       }}
-      headerActions={(
-        <>
-          <a className="button button-secondary button-compact" href={streamUrl} target="_blank" rel="noreferrer">
-            Open original
-          </a>
-          <a className="button button-secondary button-compact" href={fileUrl}>
-            Download
-          </a>
-        </>
-      )}
+      readerLoadingCopy={loading ? '正在准备论文…' : undefined}
       readerContent={(
         <PdfReaderSurface
           title={paper.title}

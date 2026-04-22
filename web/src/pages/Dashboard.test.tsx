@@ -27,26 +27,25 @@ describe('Dashboard', () => {
     useAuthStore.setState(initialAuthState);
   });
 
-  it('shows job messages for metadata refresh entries', async () => {
-    vi.spyOn(api, 'getLibraries').mockResolvedValue([]);
-    vi.spyOn(api, 'getJobs').mockResolvedValue([
-      {
-        id: 'job-1',
-        type: 'metadata_refresh',
-        status: 'running',
-        resource_id: 'paper-1',
-        library_id: 'papers',
-        message: 'Refreshing Crossref metadata',
-        created_at: '2026-04-20T00:00:00Z',
-        updated_at: '2026-04-20T00:05:00Z',
-      },
-    ]);
+  it('shows recent additions without verbose dashboard copy', async () => {
     vi.spyOn(api, 'getBooks').mockResolvedValue({
-      data: [],
-      total: 0,
+      data: [
+        {
+          id: 'book-1',
+          library_id: 'library-1',
+          title: 'Recent Fixture',
+          author: 'A. Reader',
+          format: 'epub',
+          file_size: 1024,
+          added_at: '2026-04-20T00:00:00Z',
+        },
+      ],
+      total: 1,
       page: 1,
       limit: 12,
     });
+    vi.spyOn(api, 'getMangaList').mockResolvedValue([]);
+    vi.spyOn(api, 'getPapers').mockResolvedValue([]);
     vi.spyOn(api, 'getBatchProgress').mockResolvedValue({});
 
     render(
@@ -55,13 +54,16 @@ describe('Dashboard', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'metadata refresh' })).toBeInTheDocument();
-    expect(screen.getByText('Refreshing Crossref metadata')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '欢迎回来' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Recent Fixture/ })).toHaveAttribute('href', '/books/book-1');
+    expect(screen.queryByText('阅读应该比管理界面更靠前。')).not.toBeInTheDocument();
   });
 
   it('shows continue reading entries for EPUB, PDF, and TXT books with saved progress', async () => {
     vi.spyOn(api, 'getLibraries').mockResolvedValue([]);
     vi.spyOn(api, 'getJobs').mockResolvedValue([]);
+    vi.spyOn(api, 'getMangaList').mockResolvedValue([]);
+    vi.spyOn(api, 'getPapers').mockResolvedValue([]);
     vi.spyOn(api, 'getBooks').mockResolvedValue({
       data: [
         {
@@ -126,14 +128,11 @@ describe('Dashboard', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('EPUB Fixture')).toBeInTheDocument();
-    expect(screen.getByText('PDF Fixture')).toBeInTheDocument();
-    expect(screen.getByText('TXT Fixture')).toBeInTheDocument();
-    expect(screen.getByText('42% complete')).toBeInTheDocument();
-    expect(screen.getByText('Page 3')).toBeInTheDocument();
-    expect(screen.getByText('66% complete')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Continue EPUB Fixture' })).toHaveAttribute('href', '/books/book-1/read');
+    expect(await screen.findByRole('link', { name: 'Continue EPUB Fixture' })).toHaveAttribute('href', '/books/book-1/read');
     expect(screen.getByRole('link', { name: 'Continue PDF Fixture' })).toHaveAttribute('href', '/books/book-2/read');
     expect(screen.getByRole('link', { name: 'Continue TXT Fixture' })).toHaveAttribute('href', '/books/book-3/read');
+    expect(screen.getAllByText('42%').length).toBeGreaterThan(0);
+    expect(screen.getByText('第 3 页')).toBeInTheDocument();
+    expect(screen.getAllByText('66%').length).toBeGreaterThan(0);
   });
 });

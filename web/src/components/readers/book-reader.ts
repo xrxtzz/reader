@@ -56,23 +56,23 @@ export function hasSavedReadingState(progress?: ReadingProgress | null) {
 }
 
 export function progressPercent(progress: number) {
-  return `${Math.round(progress * 100)}% complete`;
+  return `${Math.round(progress * 100)}%`;
 }
 
 export function formatReaderActionLabel(book: Pick<Book, 'format'>, progress?: ReadingProgress | null) {
   if (hasSavedReadingState(progress)) {
-    return 'Continue reading';
+    return '继续阅读';
   }
 
   switch (book.format) {
     case 'epub':
-      return 'Read EPUB';
+      return '阅读 EPUB';
     case 'pdf':
-      return 'Read PDF';
+      return '阅读 PDF';
     case 'txt':
-      return 'Read TXT';
+      return '阅读 TXT';
     default:
-      return 'Read';
+      return '阅读';
   }
 }
 
@@ -149,7 +149,7 @@ export function formatContinueReadingMeta(book: Pick<Book, 'format'>, progress: 
   if (book.format === 'pdf') {
     const position = parsePdfPosition(progress.position);
     if (position) {
-      return `Page ${position.page}`;
+      return `第 ${position.page} 页`;
     }
   }
 
@@ -158,7 +158,7 @@ export function formatContinueReadingMeta(book: Pick<Book, 'format'>, progress: 
   }
 
   if (book.format === 'epub') {
-    return 'Saved EPUB location';
+    return '已保存 EPUB 位置';
   }
 
   if (book.format === 'txt') {
@@ -168,7 +168,7 @@ export function formatContinueReadingMeta(book: Pick<Book, 'format'>, progress: 
     }
   }
 
-  return 'Saved reading position';
+  return '已保存阅读位置';
 }
 
 export function serializeEpubPosition(location: Location): string {
@@ -241,22 +241,22 @@ export function buildSessionRows(
     const position = parseEpubPosition(progress?.position);
     const hasStableLocation = typeof position?.location === 'number' && position.location >= 0 && !!options.epubLocationCount;
     const readerLocation = hasStableLocation
-      ? `Location ${Math.min((position?.location ?? 0) + 1, options.epubLocationCount ?? 0)} / ${options.epubLocationCount}`
-      : 'Resolving location map...';
+      ? `位置 ${Math.min((position?.location ?? 0) + 1, options.epubLocationCount ?? 0)} / ${options.epubLocationCount}`
+      : '位置映射生成中…';
 
     return [
-      { label: 'Progress', value: progressPercent(progress?.progress ?? position?.percentage ?? 0) },
-      { label: 'Reader location', value: readerLocation },
-      { label: 'Current chapter', value: options.epubSectionLabel || position?.href || 'Unknown section' },
-      { label: 'Restored CFI', value: position?.cfi || 'Start of book' },
+      { label: '阅读进度', value: progressPercent(progress?.progress ?? position?.percentage ?? 0) },
+      { label: '阅读位置', value: readerLocation },
+      { label: '当前章节', value: options.epubSectionLabel || position?.href || '未知章节' },
+      { label: '恢复位置', value: position?.cfi || '书籍开头' },
     ];
   }
 
   if (book.format === 'pdf') {
     const position = parsePdfPosition(progress?.position);
     return [
-      { label: 'Current page', value: position ? `Page ${position.page}` : 'Page 1' },
-      { label: 'Progress', value: progressPercent(progress?.progress ?? 0) },
+      { label: '当前页', value: position ? `第 ${position.page} 页` : '第 1 页' },
+      { label: '阅读进度', value: progressPercent(progress?.progress ?? 0) },
     ];
   }
 
@@ -264,10 +264,10 @@ export function buildSessionRows(
     const position = parseTxtPosition(progress?.position);
     return [
       {
-        label: 'Scroll position',
-        value: position ? progressPercent(position.scroll_ratio) : 'Top of file',
+        label: '滚动位置',
+        value: position ? progressPercent(position.scroll_ratio) : '文件开头',
       },
-      { label: 'Progress', value: progressPercent(progress?.progress ?? 0) },
+      { label: '阅读进度', value: progressPercent(progress?.progress ?? 0) },
     ];
   }
 

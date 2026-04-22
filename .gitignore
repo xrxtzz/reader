@@ -6,6 +6,8 @@
 web/node_modules/
 web/dist/
 !web/dist/.gitkeep
+web/.env.local
+web/.env.*.local
 
 # IDE
 .idea/

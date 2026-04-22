@@ -1,6 +1,6 @@
 # xrxtzz_reader 核心设计 v2
 
-> 更新于 2026-04-20，基于当前仓库中的 Go + React 实现整理。
+> 更新于 2026-04-22，基于当前仓库中的 Go + React 实现整理。
 
 ---
 
@@ -88,6 +88,19 @@
 
 页面的第一目标应该是突出阅读对象本身，而不是让筛选器、管理动作和技术能力抢走视觉中心。
 
+### 用界面表达逻辑，不靠解释性文案
+
+页面首先要通过模块顺序、对象优先级和动作位置回答“现在最值得继续什么”，而不是靠一段说明文解释“为什么这里这样排”。
+
+解释性文案只应保留给必要场景：
+
+- 空态
+- 错误
+- 危险操作
+- 后台任务状态
+
+如果一个页面需要靠大段说明文、宣言式 quote 或自我解释来让用户理解结构，通常说明布局本身还不够清楚。
+
 ### 一个产品，三套模板
 
 书籍、漫画、论文不应该被粗暴做成同一种卡片或表格，但它们必须遵循同一套交互模型：
@@ -121,9 +134,11 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 
 - Go 后端，涵盖 auth、扫描、metadata、search、progress、tags、shelves、OPDS baseline
 - React Web reference client 已重置为更干净的基线，当前覆盖登录、dashboard、collections、detail、search、workbench
+- Web 已有统一 app shell、全局搜索入口、dashboard recent additions / activity，以及书籍 continue reading 的首页入口
 - 自托管 runtime 语义已落到代码，包括 runtime root、media roots、目录选择、manual import、scan jobs 和 `scan_mode=auto/manual`
 - watcher 已有第一版 real-time monitoring 基线：递归 watch `auto` library，并对 create/write/remove/rename 触发重扫
-- 书籍、漫画、论文已经有统一方向上的 browse / detail 基线，但距离完整阅读体验还很远
+- 书籍、漫画、论文已经有统一方向上的 browse / detail 基线，其中书籍与论文已拆出独立 reader route，detail 与 read 不再耦合
+- 书籍 EPUB/PDF/TXT 与论文 PDF 已进入同一套 immersive reader shell，EPUB 也已有可用的分页、目录、主题和 CFI-based resume 基线
 
 当前最主要的问题不是“功能还没做”，而是“产品形态还没稳定”：
 
@@ -134,6 +149,13 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 - workbench 已能表达 mounted roots、libraries、`scan_mode`、manual import、single-file upload、jobs、dedicated quarantine browser，以及 library 级 metadata / image fetcher 配置，但离成熟运维工作台还有距离
 - upload / staging / quarantine / retry 已有 v1 baseline，manual import retry 和 manga series directory fingerprint 也已进入 ingest 主路径；processing 现在有 `thumbnail` / `text_extract` 的稳定 v1，但 cancel、cleanup policy 和更细粒度编排仍未完成
 - 当前仓库里大量旧前端实现已经被移除，这是一种刻意的收敛，而不是功能完成
+
+最近一轮 reader 收口也明确了几条实现约束：
+
+- reader shell 需要维持稳定的 `top -> read -> bottom` 结构，顶部与底部是全宽但低噪音的固定轨道，不再回到上下浮窗式 chrome
+- 目录 / 书签 / 笔记 / 设置应通过显式入口打开左右边栏，避免常驻后台式三栏，也避免把所有动作塞回正文上方
+- EPUB 这类 reflowable reader 的正确性高度依赖底层阅读引擎：分页必须交给引擎的 `next()/prev()`，reflow 必须跟随最新 relocated CFI，而不是自己推算“页码”或跳转目标
+- 这些约束已经不只是经验，应该通过测试和设计文档一起固定下来，避免后续 session 在 UI 或交互收口时把 reader 行为改回去
 
 结论很明确：
 

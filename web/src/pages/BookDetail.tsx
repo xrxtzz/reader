@@ -5,14 +5,14 @@ import type { Book, ReadingProgress } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import {
-  formatContinueReadingMeta,
-  formatReaderActionLabel,
   hasSavedReadingState,
   isSupportedBookReaderFormat,
+  parsePdfPosition,
+  parseTxtPosition,
 } from '../components/readers/book-reader';
 
 function fileSize(bytes: number) {
-  if (!bytes) return 'Unknown size';
+  if (!bytes) return '未知大小';
   const units = ['B', 'KB', 'MB', 'GB'];
   let value = bytes;
   let unit = 0;
@@ -21,6 +21,48 @@ function fileSize(bytes: number) {
     unit += 1;
   }
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+function readerActionLabel(progress?: ReadingProgress | null) {
+  return hasSavedReadingState(progress) ? '继续阅读' : '开始阅读';
+}
+
+function readingStateLabel(progress?: ReadingProgress | null) {
+  if (progress?.is_finished) {
+    return '已读完';
+  }
+
+  if (hasSavedReadingState(progress)) {
+    return '阅读中';
+  }
+
+  return '未开始';
+}
+
+function readingPositionLabel(book: Pick<Book, 'format'>, progress?: ReadingProgress | null) {
+  if (!progress || !hasSavedReadingState(progress)) {
+    return '';
+  }
+
+  if (book.format === 'pdf') {
+    const position = parsePdfPosition(progress.position);
+    if (position) {
+      return `第 ${position.page} 页`;
+    }
+  }
+
+  if (book.format === 'txt') {
+    const position = parseTxtPosition(progress.position);
+    if (position) {
+      return `${Math.round(position.scroll_ratio * 100)}%`;
+    }
+  }
+
+  if (progress.progress > 0) {
+    return `${Math.round(progress.progress * 100)}%`;
+  }
+
+  return '已保存位置';
 }
 
 export default function BookDetail() {
@@ -47,7 +89,7 @@ export default function BookDetail() {
         }
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load book');
+          setError(err instanceof Error ? err.message : '读取书籍失败');
         }
       } finally {
         if (active) {
@@ -80,7 +122,7 @@ export default function BookDetail() {
         }
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : 'Failed to load reading progress');
+          setError(err instanceof Error ? err.message : '读取阅读进度失败');
         }
       }
     }
@@ -92,13 +134,13 @@ export default function BookDetail() {
   }, [book, bookId]);
 
   if (loading) {
-    return <div className="page-stack"><p className="muted-copy">Loading book…</p></div>;
+    return <div className="page-stack"><p className="muted-copy">正在载入书籍…</p></div>;
   }
 
   if (!book || !bookId) {
     return (
       <div className="page-stack">
-        <EmptyState title="Book not found" description="The requested item may have been removed or the library may need a new scan." />
+        <EmptyState title="未找到书籍" description="可能已删除，或需要重新扫描。" />
         {error ? <p className="form-error">{error}</p> : null}
       </div>
     );
@@ -107,79 +149,54 @@ export default function BookDetail() {
   const streamUrl = authUrl(`/api/v1/books/${bookId}/stream`);
   const fileUrl = authUrl(`/api/v1/books/${bookId}/file`);
   const supportsReader = isSupportedBookReaderFormat(book.format);
-  const readerActionLabel = formatReaderActionLabel(book, progress);
-  const resumeLabel = progress && hasSavedReadingState(progress) ? formatContinueReadingMeta(book, progress) : '';
+  const actionLabel = readerActionLabel(progress);
+  const positionLabel = readingPositionLabel(book, progress);
 
   return (
     <div className="page-stack">
       <PageHeader
         title={book.title}
-        description={book.author || 'Unknown author'}
+        description={book.author || '作者未知'}
         actions={
           <div className="inline-actions">
             {supportsReader ? (
               <Link className="button button-primary" to={bookReadPath(bookId)}>
-                {readerActionLabel}
+                {actionLabel}
               </Link>
             ) : (
               <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
-                Open stream
+                打开原文件
               </a>
             )}
             <a className="button button-secondary" href={fileUrl}>
-              Download file
+              下载文件
             </a>
           </div>
         }
       />
 
-      <div className="detail-grid">
-        <Panel title="Summary" subtitle="The detail page stays object-focused: metadata, ownership, and the next action. Reading now happens in a separate surface.">
-          <div className="detail-hero">
-            <div className="detail-cover">
-              {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
-            </div>
-            <div className="detail-copy">
-              <div className="context-pill-row">
-                <StatusBadge tone="neutral">{book.format.toUpperCase()}</StatusBadge>
-                {book.publisher ? <StatusBadge tone="neutral">{book.publisher}</StatusBadge> : null}
-                {resumeLabel ? <StatusBadge tone="info">{resumeLabel}</StatusBadge> : null}
-              </div>
-              <p className="detail-text">{book.description || 'No description captured yet for this title.'}</p>
-              <dl className="detail-list">
-                <div><dt>Size</dt><dd>{fileSize(book.file_size)}</dd></div>
-                <div><dt>Pages</dt><dd>{book.page_count || 'Unknown'}</dd></div>
-                <div><dt>ISBN</dt><dd>{book.isbn || 'Not set'}</dd></div>
-                <div><dt>Library</dt><dd><Link to={`/libraries/${book.library_id}`}>Open library</Link></dd></div>
-              </dl>
-            </div>
+      <Panel title="概览">
+        <div className="detail-hero">
+          <div className="detail-cover">
+            {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
           </div>
-        </Panel>
-
-        <Panel title="Access" subtitle="Open the dedicated reader when you want immersion. Keep file-level actions here.">
-          <div className="detail-copy standalone-copy">
-            <div className="context-grid">
-              {supportsReader ? (
-                <Link className="button button-primary" to={bookReadPath(bookId)}>
-                  {readerActionLabel}
-                </Link>
-              ) : (
-                <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
-                  Open original
-                </a>
-              )}
-              <a className="button button-secondary" href={fileUrl}>
-                Download file
-              </a>
+          <div className="detail-copy">
+            <div className="context-pill-row">
+              <StatusBadge tone="neutral">{book.format.toUpperCase()}</StatusBadge>
+              {book.publisher ? <StatusBadge tone="neutral">{book.publisher}</StatusBadge> : null}
+              {positionLabel ? <StatusBadge tone="info">{positionLabel}</StatusBadge> : null}
             </div>
+            <p className="detail-text">{book.description || '暂无简介。'}</p>
             <dl className="detail-list">
-              <div><dt>Reader route</dt><dd>{supportsReader ? 'Dedicated reader available' : 'Format fallback only'}</dd></div>
-              <div><dt>Resume</dt><dd>{resumeLabel || 'No saved reading position yet'}</dd></div>
-              <div><dt>Delivery</dt><dd>{supportsReader ? 'Detail and reading are now decoupled' : 'Open the raw stream or download the file'}</dd></div>
+              <div><dt>大小</dt><dd>{fileSize(book.file_size)}</dd></div>
+              <div><dt>页数</dt><dd>{book.page_count || '未知'}</dd></div>
+              <div><dt>ISBN</dt><dd>{book.isbn || '未记录'}</dd></div>
+              <div><dt>进度</dt><dd>{positionLabel || readingStateLabel(progress)}</dd></div>
+              <div><dt>馆藏</dt><dd><Link to={`/libraries/${book.library_id}`}>打开馆藏</Link></dd></div>
             </dl>
           </div>
-        </Panel>
-      </div>
+        </div>
+      </Panel>
 
       <ContentMetadataPanel
         metadataSource={book.metadata_source}

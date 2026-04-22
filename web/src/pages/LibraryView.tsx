@@ -3,13 +3,26 @@ import type { FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Book, Library, MangaSeries, Paper } from '../api/client';
-import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
+import { EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
 import { useAuthStore } from '../store/auth';
 
 type LibraryItems =
   | { kind: 'book'; books: Book[]; total: number }
   | { kind: 'manga'; manga: MangaSeries[] }
   | { kind: 'paper'; papers: Paper[] };
+
+const typeLabels: Record<Library['type'], string> = {
+  book: '书籍',
+  manga: '漫画',
+  paper: '论文',
+};
+
+const importPolicyLabels: Record<Library['import_policy'], string> = {
+  reference: '引用',
+  copy: '复制',
+  move: '移动',
+  hardlink: '硬链接',
+};
 
 function fileSize(bytes: number) {
   if (bytes === 0) return '0 B';
@@ -57,7 +70,7 @@ export default function LibraryView() {
         setItems({ kind: 'paper', papers: response });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load library');
+      setError(err instanceof Error ? err.message : '读取馆藏失败');
     } finally {
       setLoading(false);
     }
@@ -84,7 +97,7 @@ export default function LibraryView() {
       await api.scanLibrary(libraryId);
       await load(submittedQuery);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start scan');
+      setError(err instanceof Error ? err.message : '启动扫描失败');
     } finally {
       setScanning(false);
     }
@@ -100,99 +113,122 @@ export default function LibraryView() {
   return (
     <div className="page-stack">
       <PageHeader
-        title={library?.name || 'Library'}
-        description={library ? library.path : 'Loading library metadata…'}
-        actions={
-          user?.role === 'admin' ? (
-            <button type="button" className="button button-secondary" onClick={handleScan} disabled={scanning}>
-              {scanning ? 'Starting scan…' : 'Scan library'}
-            </button>
-          ) : null
-        }
+        title={library?.name || '馆藏'}
+        description={library?.path || '正在载入馆藏…'}
       />
 
-      <Panel
-        title="Library context"
-        subtitle="The new baseline keeps the browse surface stable while richer detail and reading affordances are rebuilt."
-        action={
-          <form className="toolbar-form" onSubmit={handleSubmit}>
-            <input
-              className="text-input toolbar-input"
-              placeholder={`Search inside this ${library?.type || 'library'}`}
-              value={draftQuery}
-              onChange={(event) => setDraftQuery(event.target.value)}
-            />
-            <button type="submit" className="button button-primary">
-              Apply
-            </button>
-          </form>
-        }
-      >
-        <div className="context-grid">
-          <div className="context-pill-row">
-            {library ? <StatusBadge tone="neutral">{library.type}</StatusBadge> : null}
-            {library ? <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? 'writable' : 'read-only'}</StatusBadge> : null}
-            {library ? <StatusBadge tone="neutral">{library.import_policy}</StatusBadge> : null}
-          </div>
-          <p className="muted-copy">{itemCount} items currently visible in this baseline browse surface.</p>
+      <div className="editorial-layout">
+        <div className="editorial-main">
+          <Panel title="内容">
+            {loading ? (
+              <p className="muted-copy">正在载入内容…</p>
+            ) : !items || itemCount === 0 ? (
+              <EmptyState
+                title="这里还没有内容"
+                description="试试扫描或调整筛选条件。"
+              />
+            ) : items.kind === 'book' ? (
+              <div className="cover-shelf-grid">
+                {items.books.map((book) => (
+                  <Link key={book.id} className="book-card shelf-book-card" to={`/books/${book.id}`}>
+                    <div className="cover-frame">
+                      {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
+                    </div>
+                    <div className="card-copy">
+                      <span>{book.format.toUpperCase()} · {fileSize(book.file_size)}</span>
+                      <h3>{book.title}</h3>
+                      <p>{book.author || '作者未知'}</p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            ) : items.kind === 'manga' ? (
+              <div className="cover-shelf-grid">
+                {items.manga.map((series) => (
+                  <Link key={series.id} className="book-card shelf-book-card" to={`/manga/${series.id}`}>
+                    <div className="cover-frame">
+                      {series.cover_url ? <img src={authUrl(series.cover_url)} alt={series.title} /> : <div className="cover-fallback">漫画</div>}
+                    </div>
+                    <div className="card-copy">
+                      <span>{series.chapter_count} 章</span>
+                      <h3>{series.title}</h3>
+                      <p>{series.author || series.artist || '作者未知'}</p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="cover-shelf-grid">
+                {items.papers.map((paper) => (
+                  <Link key={paper.id} className="book-card shelf-book-card" to={`/papers/${paper.id}`}>
+                    <div className="cover-frame">
+                      {paper.cover_url ? <img src={authUrl(paper.cover_url)} alt={paper.title} /> : <div className="cover-fallback">论文</div>}
+                    </div>
+                    <div className="card-copy">
+                      <div className="context-pill-row">
+                        {paper.year ? <span>{paper.year}</span> : null}
+                        {paper.venue ? <StatusBadge tone="neutral">{paper.venue}</StatusBadge> : null}
+                      </div>
+                      <h3>{paper.title}</h3>
+                      <p>{paper.authors?.map((author) => author.name).join(', ') || '作者未知'}</p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </Panel>
         </div>
-      </Panel>
 
-      <Panel title="Contents" subtitle="Browse objects first. Open detail pages for file actions, lightweight previews, and chapter/page views.">
-        {loading ? (
-          <p className="muted-copy">Loading content…</p>
-        ) : !items || itemCount === 0 ? (
-          <EmptyState
-            title="No items in this view"
-            description="Run a scan, adjust the query, or confirm that this mounted path contains supported content."
-          />
-        ) : items.kind === 'book' ? (
-          <div className="book-grid">
-            {items.books.map((book) => (
-              <Link key={book.id} className="book-card" to={`/books/${book.id}`}>
-                <div className="cover-frame">
-                  {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
-                </div>
-                <div className="card-copy">
-                  <h3>{book.title}</h3>
-                  <p>{book.author || 'Unknown author'}</p>
-                  <span>{book.format.toUpperCase()} · {fileSize(book.file_size)}</span>
-                </div>
+        <aside className="editorial-rail">
+          <Panel title="筛选">
+            <form className="search-form search-form-column" onSubmit={handleSubmit}>
+              <input
+                className="text-input"
+                placeholder="搜索当前馆藏"
+                value={draftQuery}
+                onChange={(event) => setDraftQuery(event.target.value)}
+              />
+              <button type="submit" className="button button-primary">
+                应用筛选
+              </button>
+              {user?.role === 'admin' ? (
+                <button type="button" className="button button-secondary" onClick={handleScan} disabled={scanning}>
+                  {scanning ? '启动中…' : '扫描馆藏'}
+                </button>
+              ) : null}
+            </form>
+
+            <div className="context-grid">
+              <div className="context-pill-row">
+                {library ? <StatusBadge tone="neutral">{typeLabels[library.type]}</StatusBadge> : null}
+                {library ? <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? '可写' : '只读'}</StatusBadge> : null}
+                {library ? <StatusBadge tone="neutral">{importPolicyLabels[library.import_policy]}</StatusBadge> : null}
+              </div>
+              {library ? <p className="muted-copy">{library.path}</p> : null}
+            </div>
+          </Panel>
+
+          <Panel title="馆藏信息">
+            <div className="rail-stat-grid">
+              <StatCard label="当前结果" value={itemCount} />
+              <StatCard label="类型" value={library ? typeLabels[library.type] : '—'} />
+              <StatCard label="访问" value={library ? (library.writable ? '可写' : '只读') : '—'} />
+              <StatCard label="导入方式" value={library ? importPolicyLabels[library.import_policy] : '—'} />
+            </div>
+
+            <div className="rail-link-grid">
+              <Link className="feature-link" to="/collections">
+                <h3>全部馆藏</h3>
+                <p>回到书架。</p>
               </Link>
-            ))}
-          </div>
-        ) : items.kind === 'manga' ? (
-          <div className="book-grid">
-            {items.manga.map((series) => (
-              <Link key={series.id} className="book-card" to={`/manga/${series.id}`}>
-                <div className="cover-frame">
-                  {series.cover_url ? <img src={authUrl(series.cover_url)} alt={series.title} /> : <div className="cover-fallback">Manga</div>}
-                </div>
-                <div className="card-copy">
-                  <h3>{series.title}</h3>
-                  <p>{series.author || series.artist || 'Unknown creators'}</p>
-                  <span>{series.chapter_count} chapters</span>
-                </div>
+              <Link className="feature-link" to="/search">
+                <h3>搜索内容</h3>
+                <p>跨馆藏查找。</p>
               </Link>
-            ))}
-          </div>
-        ) : (
-          <div className="stack-list">
-            {items.papers.map((paper) => (
-              <Link key={paper.id} className="list-row interactive-row" to={`/papers/${paper.id}`}>
-                <div>
-                  <h3>{paper.title}</h3>
-                  <p>{paper.authors?.map((author) => author.name).join(', ') || 'Unknown authors'}</p>
-                </div>
-                <div className="row-meta">
-                  {paper.year ? <span>{paper.year}</span> : null}
-                  {paper.venue ? <StatusBadge tone="neutral">{paper.venue}</StatusBadge> : null}
-                </div>
-              </Link>
-            ))}
-          </div>
-        )}
-      </Panel>
+            </div>
+          </Panel>
+        </aside>
+      </div>
 
       {error ? <p className="form-error">{error}</p> : null}
     </div>

@@ -279,6 +279,16 @@ export interface ReadingProgress {
 
 export type BatchReadingProgressMap = Record<string, ReadingProgress>;
 
+export interface Bookmark {
+  id: string;
+  user_id?: string;
+  content_type: ReadingContentType;
+  content_id: string;
+  position: string;
+  note?: string;
+  created_at: string;
+}
+
 export interface PaginatedResponse<T> {
   data: T[];
   total: number;
@@ -457,6 +467,21 @@ export const api = {
         is_finished: data.is_finished ?? false,
       }),
     }),
+  getBookmarks: (contentType: ReadingContentType, contentId: string) =>
+    request<Bookmark[]>(`/bookmarks/${contentType}/${contentId}`),
+  createBookmark: (
+    contentType: ReadingContentType,
+    contentId: string,
+    data: { position: string; note?: string },
+  ) =>
+    request<Bookmark>(`/bookmarks/${contentType}/${contentId}`, {
+      method: 'POST',
+      body: JSON.stringify({
+        position: data.position,
+        note: data.note ?? '',
+      }),
+    }),
+  deleteBookmark: (id: string) => request<void>(`/bookmarks/${id}`, { method: 'DELETE' }),
 
   getBooks: (params?: { library?: string; page?: number; limit?: number; search?: string; format?: string; author?: string }) => {
     const qs = new URLSearchParams();

@@ -1,6 +1,6 @@
 # xrxtzz_reader 路线图
 
-> 更新于 2026-04-20。此路线图基于当前仓库中的真实代码状态整理，而不是沿用旧的愿望清单。
+> 更新于 2026-04-22。此路线图基于当前仓库中的真实代码状态整理，而不是沿用旧的愿望清单。
 
 ---
 
@@ -38,6 +38,8 @@
 - 书籍 / 漫画 / 论文扫描
 - mounted source -> library 的手动导入基线
 - EPUB / PDF / TXT / 漫画阅读器
+- 统一 app shell、dashboard recent additions / activity、全局搜索入口
+- 书籍与论文的 `browse -> detail -> read` 基线，以及共享 immersive reader shell
 - metadata refresh 服务
 - shelves、tags、progress、bookmarks
 - search index 与搜索页
@@ -54,6 +56,12 @@
 - admin 与 scan state 的表达能力
 - 面向未来独立客户端的接口边界与文档表达
 - 自托管场景下的 upload / staging / quarantine / fingerprint / processing 约定
+
+### 最近验证过的约束
+
+- reader chrome 现在应保持固定的顶部 / 底部轨道，避免回到上下悬浮浮层、胶囊按钮墙或把正文继续挤回 detail page 的旧结构
+- EPUB 阅读器的稳定性不能靠“自己算页”：需要用 fetched archive buffer 打开、等待非零 viewport 再 mount、翻页走 `rendition.next()/prev()`、reflow 跟随最新 relocated CFI
+- 上述 reader 约束已经开始通过单测固化，而不是只依赖人工回忆上次怎么修过
 
 ---
 
@@ -104,6 +112,11 @@
 - 抽取共享页面骨架
 - 统一常用控件
 - 清理 route 内部重复布局和样式
+
+#### 当前进度
+
+- 统一 app shell、dashboard、collection/detail 模板和全局搜索入口已经完成第一版
+- 最近一轮 ReaderShell 收口也进一步把阅读器从普通页面模板里剥离出来，开始形成稳定的 reader chrome
 
 #### 退出条件
 
@@ -204,6 +217,13 @@
 - 把 bookmarks 接入支持的阅读器
 - 对齐 EPUB / PDF / TXT / 漫画阅读器的核心动作
 - 校验窄屏和键盘场景
+
+#### 当前进度
+
+- 书籍 EPUB/PDF/TXT 与论文 PDF 已进入共享 reader shell，detail 与 read 已解耦
+- reader chrome 已收口到固定的顶部 / 底部轨道 + 左右按需边栏，PDF 与 TXT 的进度、书签和设置已较稳定
+- EPUB 这条目前已修过 archive open、非零 viewport mount、`next()/prev()` 翻页和“reflow 追最新 CFI”这几类核心问题，并补了回归测试
+- 剩余主要是 reader 交互打磨、paper/manga 的完整验收，以及 EPUB 刷新链路的持续稳定性验证
 
 #### 退出条件
 
