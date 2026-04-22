@@ -1916,6 +1916,18 @@ img {
   outline: none;
 }
 
+.reader-keyboard-sink {
+  position: fixed;
+  left: -9999px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .reader-theme-paper {
   --reader-shell-bg: #eceee7;
   --reader-shell-text: #243127;
@@ -2169,6 +2181,7 @@ img {
   height: 100%;
   min-height: 0;
   overflow: hidden;
+  touch-action: pan-y pinch-zoom;
 }
 
 .reader-body {

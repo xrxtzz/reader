@@ -1,10 +1,14 @@
-import type { CSSProperties, KeyboardEvent } from 'react';
+import type { CSSProperties } from 'react';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Paper, ReadingProgress } from '../api/client';
 import { PdfReaderSurface } from '../components/readers/PdfReaderSurface';
-import { ReaderShell, type ReaderTheme } from '../components/readers/ReaderShell';
+import {
+  ReaderShell,
+  type ReaderKeyboardEvent,
+  type ReaderTheme,
+} from '../components/readers/ReaderShell';
 import {
   formatReaderBookmarkTime,
   useReaderBookmarks,
@@ -164,7 +168,7 @@ export default function PaperRead() {
     await api.updateProgress('paper', paperId, payload);
   }
 
-  function handleReaderKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  function handleReaderKeyDown(event: ReaderKeyboardEvent) {
     if (event.key === '+' || event.key === '=') {
       event.preventDefault();
       setZoom((currentZoom) => clampZoom(currentZoom + 0.1));

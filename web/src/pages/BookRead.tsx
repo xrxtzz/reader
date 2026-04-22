@@ -1,4 +1,4 @@
-import type { CSSProperties, KeyboardEvent, ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
@@ -11,6 +11,7 @@ import {
 } from '../components/readers/useReaderBookmarks';
 import {
   ReaderShell,
+  type ReaderKeyboardEvent,
   type ReaderNavigation,
   type ReaderPanel,
   type ReaderTheme,
@@ -26,6 +27,7 @@ import {
   serializePdfPosition,
   serializeTxtPosition,
 } from '../components/readers/book-reader';
+import { installTouchSwipe } from '../components/readers/swipe';
 import type { Book as EpubBook, Location, NavItem, Rendition } from 'epubjs';
 
 interface FlattenedEpubTocItem {
@@ -39,6 +41,11 @@ type EpubSpreadPreference = 'auto' | 'single' | 'double';
 interface EpubViewport {
   width: number;
   height: number;
+}
+
+interface EpubContentsSurface {
+  document: Document;
+  window: Window;
 }
 
 const EPUB_FONT_FAMILY = '"Iowan Old Style", "Palatino Linotype", "Noto Serif SC", serif';
@@ -560,6 +567,9 @@ export default function BookRead() {
     let active = true;
     let epubBook: EpubBook | null = null;
     let rendition: Rendition | null = null;
+    const detachContentSwipes = new Set<() => void>();
+    const detachContentFocuses = new Set<() => void>();
+    const detachRenditionEvents = new Set<() => void>();
 
     async function mountEpubReader() {
       if (!bookId || !book || book.format !== 'epub' || !stageRef.current || !epubViewportReady) {
@@ -612,6 +622,104 @@ export default function BookRead() {
         registerEpubThemes(rendition);
         applyEpubTheme(rendition, epubThemeRef.current);
         applyEpubFontScale(rendition, epubFontScaleRef.current);
+        function focusReaderKeyboardSink() {
+          const keyboardSink = window.document.querySelector('[data-reader-keyboard-sink="true"]');
+          if (keyboardSink instanceof HTMLElement) {
+            keyboardSink.focus({ preventScroll: true });
+          }
+        }
+
+        function forwardEmbeddedKeyDown(event: KeyboardEvent) {
+          const forwarded = new KeyboardEvent('keydown', {
+            key: event.key,
+            code: event.code,
+            altKey: event.altKey,
+            ctrlKey: event.ctrlKey,
+            metaKey: event.metaKey,
+            shiftKey: event.shiftKey,
+            bubbles: true,
+            cancelable: true,
+          });
+
+          const notCancelled = window.document.dispatchEvent(forwarded);
+          if (!notCancelled || forwarded.defaultPrevented) {
+            event.preventDefault();
+          }
+        }
+
+        rendition.hooks.content.register((contents: EpubContentsSurface) => {
+          const frameElement = contents.window.frameElement instanceof HTMLIFrameElement
+            ? contents.window.frameElement
+            : null;
+          const detachSwipe = installTouchSwipe(contents.document, {
+            onPrevious: () => {
+              void stepEpubPage(-1);
+            },
+            onNext: () => {
+              void stepEpubPage(1);
+            },
+          });
+          detachContentSwipes.add(detachSwipe);
+          if (frameElement) {
+            detachContentSwipes.add(installTouchSwipe(frameElement, {
+              onPrevious: () => {
+                void stepEpubPage(-1);
+              },
+              onNext: () => {
+                void stepEpubPage(1);
+              },
+            }));
+          }
+
+          let focusTimer: number | null = null;
+          function focusReaderSurface() {
+            if (focusTimer !== null) {
+              window.clearTimeout(focusTimer);
+            }
+
+            focusTimer = window.setTimeout(() => {
+              focusTimer = null;
+              focusReaderKeyboardSink();
+            }, 0);
+          }
+
+          function forwardContentKeyDown(event: KeyboardEvent) {
+            forwardEmbeddedKeyDown(event);
+          }
+
+          contents.document.addEventListener('focusin', focusReaderSurface, true);
+          contents.document.addEventListener('click', focusReaderSurface, true);
+          contents.document.addEventListener('touchend', focusReaderSurface, true);
+          contents.document.addEventListener('keydown', forwardContentKeyDown, true);
+          contents.window.addEventListener('focus', focusReaderSurface, true);
+          contents.window.addEventListener('keydown', forwardContentKeyDown, true);
+          if (frameElement) {
+            frameElement.addEventListener('focus', focusReaderSurface, true);
+          }
+          detachContentFocuses.add(() => {
+            contents.document.removeEventListener('focusin', focusReaderSurface, true);
+            contents.document.removeEventListener('click', focusReaderSurface, true);
+            contents.document.removeEventListener('touchend', focusReaderSurface, true);
+            contents.document.removeEventListener('keydown', forwardContentKeyDown, true);
+            contents.window.removeEventListener('focus', focusReaderSurface, true);
+            contents.window.removeEventListener('keydown', forwardContentKeyDown, true);
+            if (frameElement) {
+              frameElement.removeEventListener('focus', focusReaderSurface, true);
+            }
+            if (focusTimer !== null) {
+              window.clearTimeout(focusTimer);
+            }
+          });
+        });
+
+        rendition.on('keydown', forwardEmbeddedKeyDown);
+        detachRenditionEvents.add(() => {
+          (
+            rendition as Rendition & {
+              off?: (event: string, listener: (event: KeyboardEvent) => void) => void;
+            } | null
+          )?.off?.('keydown', forwardEmbeddedKeyDown);
+        });
 
         rendition.on('relocated', (location: Location) => {
           if (!active || !epubBook) {
@@ -683,6 +791,18 @@ export default function BookRead() {
     return () => {
       active = false;
       epubInitialDisplayReadyRef.current = false;
+      for (const detachSwipe of detachContentSwipes) {
+        detachSwipe();
+      }
+      detachContentSwipes.clear();
+      for (const detachContentFocus of detachContentFocuses) {
+        detachContentFocus();
+      }
+      detachContentFocuses.clear();
+      for (const detachRenditionEvent of detachRenditionEvents) {
+        detachRenditionEvent();
+      }
+      detachRenditionEvents.clear();
       rendition?.destroy();
       epubBook?.destroy();
       renditionRef.current = null;
@@ -853,7 +973,7 @@ export default function BookRead() {
     await rendition.prev();
   }
 
-  function handleReaderKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+  function handleReaderKeyDown(event: ReaderKeyboardEvent) {
     const key = event.key;
 
     if (book?.format === 'epub' && (key === '+' || key === '=')) {

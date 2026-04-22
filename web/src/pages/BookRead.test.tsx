@@ -25,6 +25,7 @@ const epubFactoryMock = vi.fn();
 const themeRegisterMock = vi.fn();
 const themeSelectMock = vi.fn();
 const themeFontSizeMock = vi.fn();
+const contentHookRegisterMock = vi.fn();
 
 interface MockRelocation {
   start: {
@@ -54,8 +55,10 @@ interface MockRelocation {
 }
 
 let relocatedListener: ((location: MockRelocation) => void) | null = null;
+let renditionKeydownListener: ((event: KeyboardEvent) => void) | null = null;
 let pdfPageCountChangeListener: ((pageCount: number) => void) | null = null;
 let resizeObserverCallback: ResizeObserverCallback | null = null;
+let registeredContentHook: ((contents: { document: Document; window: Window }) => void) | null = null;
 
 class MockResizeObserver {
   observe = vi.fn();
@@ -92,11 +95,121 @@ vi.mock('../components/readers/PdfReaderSurface', () => ({
   },
 }));
 
+function createTouchList(
+  target: EventTarget,
+  points: Array<{ clientX: number; clientY: number }>,
+) {
+  const touches = points.map((point) => ({
+    clientX: point.clientX,
+    clientY: point.clientY,
+    target,
+  }));
+
+  return {
+    ...touches,
+    length: touches.length,
+    item: (index: number) => touches[index] ?? null,
+  } as unknown as TouchList;
+}
+
+function dispatchTouchGesture(
+  target: HTMLElement,
+  gesture: {
+    start: { clientX: number; clientY: number };
+    move?: { clientX: number; clientY: number };
+    end: { clientX: number; clientY: number };
+  },
+) {
+  const touchStart = new Event('touchstart', { bubbles: true, cancelable: true });
+  Object.defineProperty(touchStart, 'touches', {
+    value: createTouchList(target, [gesture.start]),
+  });
+  Object.defineProperty(touchStart, 'changedTouches', {
+    value: createTouchList(target, [gesture.start]),
+  });
+  target.dispatchEvent(touchStart);
+
+  if (gesture.move) {
+    const touchMove = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperty(touchMove, 'touches', {
+      value: createTouchList(target, [gesture.move]),
+    });
+    Object.defineProperty(touchMove, 'changedTouches', {
+      value: createTouchList(target, [gesture.move]),
+    });
+    target.dispatchEvent(touchMove);
+  }
+
+  const touchEnd = new Event('touchend', { bubbles: true, cancelable: true });
+  Object.defineProperty(touchEnd, 'touches', {
+    value: createTouchList(target, []),
+  });
+  Object.defineProperty(touchEnd, 'changedTouches', {
+    value: createTouchList(target, [gesture.end]),
+  });
+  target.dispatchEvent(touchEnd);
+}
+
+function dispatchPointerGesture(
+  target: HTMLElement,
+  gesture: {
+    start: { clientX: number; clientY: number };
+    move?: { clientX: number; clientY: number };
+    end: { clientX: number; clientY: number };
+  },
+) {
+  target.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true,
+    button: 0,
+    clientX: gesture.start.clientX,
+    clientY: gesture.start.clientY,
+    pointerType: 'mouse',
+  }));
+
+  if (gesture.move) {
+    target.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true,
+      button: 0,
+      clientX: gesture.move.clientX,
+      clientY: gesture.move.clientY,
+      pointerType: 'mouse',
+    }));
+  }
+
+  target.dispatchEvent(new PointerEvent('pointerup', {
+    bubbles: true,
+    button: 0,
+    clientX: gesture.end.clientX,
+    clientY: gesture.end.clientY,
+    pointerType: 'mouse',
+  }));
+}
+
+function createMockEpubContents(contentDocument: Document) {
+  const frameElement = document.createElement('iframe');
+  const contentWindow = Object.assign(new EventTarget(), {
+    focus: vi.fn(),
+    frameElement,
+  }) as unknown as EventTarget & Window;
+
+  return {
+    frameElement,
+    contentWindow,
+    contents: {
+      document: contentDocument,
+      window: contentWindow,
+    },
+  };
+}
+
 function mockEpubRuntime() {
   displayMock.mockResolvedValue(undefined);
   onMock.mockImplementation((event: string, listener: (location: unknown) => void) => {
     if (event === 'relocated') {
       relocatedListener = listener as (location: MockRelocation) => void;
+    }
+    if (event === 'keydown') {
+      renditionKeydownListener = listener as (event: KeyboardEvent) => void;
     }
   });
   prevMock.mockResolvedValue(undefined);
@@ -104,6 +217,9 @@ function mockEpubRuntime() {
   spreadMock.mockImplementation(() => undefined);
   flowMock.mockImplementation(() => undefined);
   resizeMock.mockImplementation(() => undefined);
+  contentHookRegisterMock.mockImplementation((listener: (contents: { document: Document; window: Window }) => void) => {
+    registeredContentHook = listener;
+  });
   generateLocationsMock.mockResolvedValue(undefined);
   locationLengthMock.mockReturnValue(240);
   cfiFromLocationMock.mockImplementation((location: number) => `epubcfi(/6/2[chapter]!/4/2/${location + 1})`);
@@ -116,6 +232,11 @@ function mockEpubRuntime() {
     flow: flowMock,
     resize: resizeMock,
     destroy: destroyRenditionMock,
+    hooks: {
+      content: {
+        register: contentHookRegisterMock,
+      },
+    },
     themes: {
       register: themeRegisterMock,
       select: themeSelectMock,
@@ -188,8 +309,10 @@ function renderBookRead() {
 describe('BookRead', () => {
   beforeEach(() => {
     relocatedListener = null;
+    renditionKeydownListener = null;
     pdfPageCountChangeListener = null;
     resizeObserverCallback = null;
+    registeredContentHook = null;
     vi.clearAllMocks();
     mockEpubRuntime();
     vi.spyOn(api, 'getBookmarks').mockResolvedValue([]);
@@ -377,6 +500,253 @@ describe('BookRead', () => {
       expect(prevMock).toHaveBeenCalledTimes(1);
     });
     expect(displayMock).not.toHaveBeenCalled();
+  });
+
+  it('turns EPUB pages from horizontal swipes inside rendered contents', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'EPUB Fixture',
+      author: 'Reader',
+      format: 'epub',
+      file_size: 1024,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.35,
+      position: JSON.stringify({
+        kind: 'epub_cfi',
+        cfi: 'epubcfi(/6/2[chapter]!/4/2/8)',
+      }),
+      is_finished: false,
+    });
+    vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04])),
+    );
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'EPUB Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(contentHookRegisterMock).toHaveBeenCalled();
+    });
+
+    const contentDocument = document.implementation.createHTMLDocument('epub-content');
+    const paragraph = contentDocument.createElement('p');
+    paragraph.textContent = 'Swipe target';
+    contentDocument.body.appendChild(paragraph);
+
+    registeredContentHook?.(createMockEpubContents(contentDocument).contents);
+
+    prevMock.mockClear();
+    nextMock.mockClear();
+
+    act(() => {
+      dispatchTouchGesture(paragraph, {
+        start: { clientX: 220, clientY: 120 },
+        move: { clientX: 160, clientY: 124 },
+        end: { clientX: 80, clientY: 126 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(nextMock).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      dispatchTouchGesture(paragraph, {
+        start: { clientX: 90, clientY: 140 },
+        move: { clientX: 150, clientY: 138 },
+        end: { clientX: 220, clientY: 136 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(prevMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('forwards EPUB content document keydowns into shared reader pagination shortcuts', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'EPUB Fixture',
+      author: 'Reader',
+      format: 'epub',
+      file_size: 1024,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.35,
+      position: JSON.stringify({
+        kind: 'epub_cfi',
+        cfi: 'epubcfi(/6/2[chapter]!/4/2/8)',
+      }),
+      is_finished: false,
+    });
+    vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04])),
+    );
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'EPUB Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(contentHookRegisterMock).toHaveBeenCalled();
+    });
+
+    const contentDocument = document.implementation.createHTMLDocument('epub-content');
+    const paragraph = contentDocument.createElement('p');
+    paragraph.textContent = 'Keyboard target';
+    contentDocument.body.appendChild(paragraph);
+
+    registeredContentHook?.(createMockEpubContents(contentDocument).contents);
+
+    prevMock.mockClear();
+    nextMock.mockClear();
+
+    act(() => {
+      paragraph.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Right',
+        bubbles: true,
+        cancelable: true,
+      }));
+      paragraph.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Spacebar',
+        bubbles: true,
+        cancelable: true,
+      }));
+      paragraph.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Left',
+        bubbles: true,
+        cancelable: true,
+      }));
+    });
+
+    await waitFor(() => {
+      expect(nextMock).toHaveBeenCalledTimes(2);
+      expect(prevMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('reclaims shared reader keyboard focus after EPUB contents receive focus', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'EPUB Fixture',
+      author: 'Reader',
+      format: 'epub',
+      file_size: 1024,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.35,
+      position: JSON.stringify({
+        kind: 'epub_cfi',
+        cfi: 'epubcfi(/6/2[chapter]!/4/2/8)',
+      }),
+      is_finished: false,
+    });
+    vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04])),
+    );
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'EPUB Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(contentHookRegisterMock).toHaveBeenCalled();
+    });
+
+    const contentDocument = document.implementation.createHTMLDocument('epub-content');
+    const paragraph = contentDocument.createElement('p');
+    paragraph.textContent = 'Focus target';
+    contentDocument.body.appendChild(paragraph);
+
+    registeredContentHook?.(createMockEpubContents(contentDocument).contents);
+
+    const keyboardSink = document.querySelector('[data-reader-keyboard-sink="true"]');
+    expect(keyboardSink).toBeInstanceOf(HTMLDivElement);
+
+    act(() => {
+      paragraph.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(keyboardSink);
+    });
+  });
+
+  it('turns EPUB pages from rendition keydown aliases and space', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'EPUB Fixture',
+      author: 'Reader',
+      format: 'epub',
+      file_size: 1024,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.35,
+      position: JSON.stringify({
+        kind: 'epub_cfi',
+        cfi: 'epubcfi(/6/2[chapter]!/4/2/8)',
+      }),
+      is_finished: false,
+    });
+    vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04])),
+    );
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'EPUB Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(renditionKeydownListener).not.toBeNull();
+    });
+
+    prevMock.mockClear();
+    nextMock.mockClear();
+
+    act(() => {
+      renditionKeydownListener?.(new KeyboardEvent('keydown', {
+        key: 'Right',
+        bubbles: true,
+        cancelable: true,
+      }));
+      renditionKeydownListener?.(new KeyboardEvent('keydown', {
+        key: 'Spacebar',
+        bubbles: true,
+        cancelable: true,
+      }));
+      renditionKeydownListener?.(new KeyboardEvent('keydown', {
+        key: 'Left',
+        bubbles: true,
+        cancelable: true,
+      }));
+    });
+
+    await waitFor(() => {
+      expect(nextMock).toHaveBeenCalledTimes(2);
+      expect(prevMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('shows EPUB contents in the location drawer and updates typography controls', async () => {
@@ -683,6 +1053,201 @@ describe('BookRead', () => {
         position: JSON.stringify({
           kind: 'pdf_page',
           page: 4,
+        }),
+        is_finished: false,
+      });
+    });
+  });
+
+  it('turns PDF pages from horizontal swipes on the shared reader stage and ignores vertical drags', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'PDF Fixture',
+      author: 'Reader',
+      format: 'pdf',
+      file_size: 2048,
+      page_count: 0,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.4,
+      position: JSON.stringify({
+        kind: 'pdf_page',
+        page: 4,
+      }),
+      is_finished: false,
+    });
+    const updateProgress = vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'PDF Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(pdfPageCountChangeListener).not.toBeNull();
+    });
+    act(() => {
+      pdfPageCountChangeListener?.(25);
+    });
+
+    const stage = document.querySelector('.reader-stage');
+    expect(stage).toBeInstanceOf(HTMLElement);
+
+    act(() => {
+      dispatchTouchGesture(stage as HTMLElement, {
+        start: { clientX: 260, clientY: 120 },
+        move: { clientX: 190, clientY: 128 },
+        end: { clientX: 120, clientY: 132 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenCalledWith('book', 'book-1', {
+        progress: 0.2,
+        position: JSON.stringify({
+          kind: 'pdf_page',
+          page: 5,
+        }),
+        is_finished: false,
+      });
+    });
+
+    const callCountAfterHorizontalSwipe = updateProgress.mock.calls.length;
+
+    act(() => {
+      dispatchTouchGesture(stage as HTMLElement, {
+        start: { clientX: 220, clientY: 120 },
+        move: { clientX: 208, clientY: 180 },
+        end: { clientX: 200, clientY: 250 },
+      });
+    });
+
+    expect(updateProgress).toHaveBeenCalledTimes(callCountAfterHorizontalSwipe);
+  });
+
+  it('turns PDF pages from global reader keyboard shortcut aliases without requiring shell focus', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'PDF Fixture',
+      author: 'Reader',
+      format: 'pdf',
+      file_size: 2048,
+      page_count: 0,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.4,
+      position: JSON.stringify({
+        kind: 'pdf_page',
+        page: 4,
+      }),
+      is_finished: false,
+    });
+    const updateProgress = vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'PDF Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(pdfPageCountChangeListener).not.toBeNull();
+    });
+    act(() => {
+      pdfPageCountChangeListener?.(25);
+    });
+
+    fireEvent.keyDown(document, { key: 'Right' });
+    fireEvent.keyDown(document, { key: 'Spacebar' });
+    fireEvent.keyDown(document, { key: 'Left' });
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenCalledWith('book', 'book-1', {
+        progress: 0.2,
+        position: JSON.stringify({
+          kind: 'pdf_page',
+          page: 5,
+        }),
+        is_finished: false,
+      });
+    });
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenCalledWith('book', 'book-1', {
+        progress: 0.24,
+        position: JSON.stringify({
+          kind: 'pdf_page',
+          page: 6,
+        }),
+        is_finished: false,
+      });
+      expect(updateProgress).toHaveBeenLastCalledWith('book', 'book-1', {
+        progress: 0.2,
+        position: JSON.stringify({
+          kind: 'pdf_page',
+          page: 5,
+        }),
+        is_finished: false,
+      });
+    });
+  });
+
+  it('turns PDF pages from pointer drags on the shared reader stage', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'PDF Fixture',
+      author: 'Reader',
+      format: 'pdf',
+      file_size: 2048,
+      page_count: 0,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.4,
+      position: JSON.stringify({
+        kind: 'pdf_page',
+        page: 4,
+      }),
+      is_finished: false,
+    });
+    const updateProgress = vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'PDF Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(pdfPageCountChangeListener).not.toBeNull();
+    });
+    act(() => {
+      pdfPageCountChangeListener?.(25);
+    });
+
+    const stage = document.querySelector('.reader-stage');
+    expect(stage).toBeInstanceOf(HTMLElement);
+
+    act(() => {
+      dispatchPointerGesture(stage as HTMLElement, {
+        start: { clientX: 280, clientY: 180 },
+        move: { clientX: 190, clientY: 184 },
+        end: { clientX: 110, clientY: 188 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(updateProgress).toHaveBeenCalledWith('book', 'book-1', {
+        progress: 0.2,
+        position: JSON.stringify({
+          kind: 'pdf_page',
+          page: 5,
         }),
         is_finished: false,
       });

@@ -1,6 +1,7 @@
-import type { CSSProperties, KeyboardEvent, PropsWithChildren, ReactNode } from 'react';
+import type { CSSProperties, PropsWithChildren, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { installTouchSwipe } from './swipe';
 
 export type ReaderTheme = 'paper' | 'sepia' | 'night';
 
@@ -24,9 +25,42 @@ export interface ReaderNavigation {
   onNext?: () => void | Promise<void>;
 }
 
-function isEditableTarget(target: EventTarget | null) {
+export interface ReaderKeyboardEvent {
+  key: string;
+  shiftKey: boolean;
+  target: EventTarget | null;
+  preventDefault: () => void;
+}
+
+function normalizeReaderKey(key: string) {
+  const normalized = key.toLowerCase();
+  const aliasMap: Record<string, string> = {
+    left: 'arrowleft',
+    right: 'arrowright',
+    up: 'arrowup',
+    down: 'arrowdown',
+    spacebar: 'space',
+    space: 'space',
+  };
+
+  if (normalized === ' ') {
+    return 'space';
+  }
+
+  return aliasMap[normalized] ?? normalized;
+}
+
+function isIgnoredKeyboardTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) {
     return false;
+  }
+
+  if (target.closest('[data-reader-keyboard-sink="true"]')) {
+    return false;
+  }
+
+  if (target.closest('a, button, summary, [role="button"], [data-reader-interactive="true"]')) {
+    return true;
   }
 
   return (
@@ -67,19 +101,16 @@ export function ReaderShell({
   readerLoadingCopy?: string;
   surfaceStyle?: CSSProperties;
   surfaceClassName?: string;
-  onReaderKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => boolean | void;
+  onReaderKeyDown?: (event: ReaderKeyboardEvent) => boolean | void;
 }>) {
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const keyboardSinkRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLElement | null>(null);
   const [leftPanelOpen, setLeftPanelOpen] = useState(false);
   const [activeRightPanelId, setActiveRightPanelId] = useState<string | null>(null);
 
   const activeRightPanel = rightPanels.find((panel) => panel.id === activeRightPanelId) ?? null;
   const anyPanelOpen = leftPanelOpen || !!activeRightPanel;
-
-  function closePanels() {
-    setLeftPanelOpen(false);
-    setActiveRightPanelId(null);
-  }
 
   function toggleLeftPanel() {
     if (!leftPanel) {
@@ -94,93 +125,132 @@ export function ReaderShell({
   }
 
   useEffect(() => {
-    const shell = shellRef.current;
-    if (!shell) {
+    const keyboardSink = keyboardSinkRef.current;
+    if (!keyboardSink) {
       return;
     }
 
-    const focusTimer = window.setTimeout(() => shell.focus(), 0);
+    const focusTimer = window.setTimeout(() => keyboardSink.focus(), 0);
     return () => {
       window.clearTimeout(focusTimer);
     };
   }, []);
 
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (isEditableTarget(event.target)) {
-      return;
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || navigation?.mode !== 'paged') {
+      return undefined;
     }
 
-    const customHandled = onReaderKeyDown?.(event);
-    if (customHandled) {
-      return;
-    }
+    return installTouchSwipe(stage, {
+      isEnabled: () => navigation.mode === 'paged' && !anyPanelOpen,
+      onPrevious: () => {
+        if (navigation.canPrevious === false) {
+          return;
+        }
 
-    const key = event.key.toLowerCase();
-    const hasPrevious = !!navigation?.onPrevious;
-    const hasNext = !!navigation?.onNext;
+        void navigation.onPrevious?.();
+      },
+      onNext: () => {
+        if (navigation.canNext === false) {
+          return;
+        }
 
-    if (key === 'escape') {
-      if (anyPanelOpen) {
-        event.preventDefault();
-        closePanels();
+        void navigation.onNext?.();
+      },
+    });
+  }, [anyPanelOpen, navigation]);
+
+  useEffect(() => {
+    function handleDocumentKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) {
+        return;
       }
-      return;
+
+      if (isIgnoredKeyboardTarget(event.target)) {
+        return;
+      }
+
+      const customHandled = onReaderKeyDown?.(event);
+      if (customHandled) {
+        return;
+      }
+
+      const key = normalizeReaderKey(event.key);
+      const hasPrevious = !!navigation?.onPrevious;
+      const hasNext = !!navigation?.onNext;
+
+      if (key === 'escape') {
+        if (anyPanelOpen) {
+          event.preventDefault();
+          setLeftPanelOpen(false);
+          setActiveRightPanelId(null);
+        }
+        return;
+      }
+
+      if (key === 'l' && leftPanel) {
+        event.preventDefault();
+        setLeftPanelOpen((current) => !current);
+        return;
+      }
+
+      const shortcutMap = new Map<string, string>([
+        ['i', 'info'],
+        ['s', 'settings'],
+        ['b', 'bookmarks'],
+        ['n', 'notes'],
+      ]);
+
+      const shortcutTarget = shortcutMap.get(key);
+      if (shortcutTarget && rightPanels.some((panel) => panel.id === shortcutTarget)) {
+        event.preventDefault();
+        toggleRightPanel(shortcutTarget);
+        return;
+      }
+
+      if (!navigation) {
+        return;
+      }
+
+      const previousKeys = navigation.mode === 'paged'
+        ? ['arrowleft', 'arrowup', 'pageup']
+        : ['arrowup', 'pageup'];
+      const nextKeys = navigation.mode === 'paged'
+        ? ['arrowright', 'arrowdown', 'pagedown']
+        : ['arrowdown', 'pagedown'];
+
+      if (key === 'space' && hasNext && !event.shiftKey) {
+        event.preventDefault();
+        void navigation.onNext?.();
+        return;
+      }
+
+      if (key === 'space' && hasPrevious && event.shiftKey) {
+        event.preventDefault();
+        void navigation.onPrevious?.();
+        return;
+      }
+
+      if (hasPrevious && previousKeys.includes(key)) {
+        event.preventDefault();
+        void navigation.onPrevious?.();
+        return;
+      }
+
+      if (hasNext && nextKeys.includes(key)) {
+        event.preventDefault();
+        void navigation.onNext?.();
+      }
     }
 
-    if (key === 'l' && leftPanel) {
-      event.preventDefault();
-      toggleLeftPanel();
-      return;
-    }
-
-    const shortcutMap = new Map<string, string>([
-      ['i', 'info'],
-      ['s', 'settings'],
-      ['b', 'bookmarks'],
-      ['n', 'notes'],
-    ]);
-
-    const shortcutTarget = shortcutMap.get(key);
-    if (shortcutTarget && rightPanels.some((panel) => panel.id === shortcutTarget)) {
-      event.preventDefault();
-      toggleRightPanel(shortcutTarget);
-      return;
-    }
-
-    if (!navigation) {
-      return;
-    }
-
-    const previousKeys = navigation.mode === 'paged'
-      ? ['arrowleft', 'arrowup', 'pageup']
-      : ['arrowup', 'pageup'];
-    const nextKeys = navigation.mode === 'paged'
-      ? ['arrowright', 'arrowdown', 'pagedown']
-      : ['arrowdown', 'pagedown'];
-
-    if (event.key === ' ' && hasNext && !event.shiftKey) {
-      event.preventDefault();
-      void navigation.onNext?.();
-      return;
-    }
-
-    if (event.key === ' ' && hasPrevious && event.shiftKey) {
-      event.preventDefault();
-      void navigation.onPrevious?.();
-      return;
-    }
-
-    if (hasPrevious && previousKeys.includes(key)) {
-      event.preventDefault();
-      void navigation.onPrevious?.();
-      return;
-    }
-
-    if (hasNext && nextKeys.includes(key)) {
-      event.preventDefault();
-      void navigation.onNext?.();
-    }
-  }
+    document.addEventListener('keydown', handleDocumentKeyDown);
+    window.addEventListener('keydown', handleDocumentKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleDocumentKeyDown);
+      window.removeEventListener('keydown', handleDocumentKeyDown);
+    };
+  }, [anyPanelOpen, leftPanel, navigation, onReaderKeyDown, rightPanels]);
 
   const canNavigatePaged = navigation?.mode === 'paged' && (navigation.onPrevious || navigation.onNext);
   const surfaceClasses = ['reader-surface-frame', surfaceClassName].filter(Boolean).join(' ');
@@ -198,9 +268,15 @@ export function ReaderShell({
         `reader-theme-${readerTheme}`,
         anyPanelOpen ? 'reader-panel-open' : '',
       ].filter(Boolean).join(' ')}
-      onKeyDown={handleKeyDown}
       tabIndex={0}
     >
+      <div
+        ref={keyboardSinkRef}
+        className="reader-keyboard-sink"
+        aria-hidden="true"
+        tabIndex={-1}
+        data-reader-keyboard-sink="true"
+      />
       <header className="reader-topbar" data-reader-interactive="true">
         <div className="reader-topbar-inner">
           <div className="reader-topbar-side reader-topbar-side-start">
@@ -255,7 +331,7 @@ export function ReaderShell({
       </header>
 
       <div className="reader-body">
-        <main className="reader-stage">
+        <main ref={stageRef} className="reader-stage">
           <div className={surfaceClasses} style={surfaceStyle}>
             {canNavigatePaged ? (
               <>

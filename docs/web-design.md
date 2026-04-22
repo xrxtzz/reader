@@ -590,6 +590,8 @@ EPUB 这类 reflowable reader 有一组已经反复踩过、不能再忘的实�
 - 在 stage 没有拿到非零像素尺寸前，不要 mount `epub.js`；不要用不稳定的 `100%` 初始尺寸去赌分页结果
 - 分页翻页动作必须委托给引擎的 `rendition.next()` / `rendition.prev()`，不要重新引入基于“页码”“位置跨度”或自算 target CFI 的翻页逻辑
 - 字号、分栏、窗口尺寸变化触发 reflow 时，必须跟随最新 relocated CFI，而不是回退到初始打开位置
+- EPUB iframe 内的键盘事件不能假设会天然冒泡回外层 reader；共享快捷键至少要覆盖 iframe 内 `keydown` 转发，并在内容拿到焦点后主动把 reader 级键盘焦点收回稳定节点
+- 这类 iframe focus / keydown 桥接不能只靠手工验证；至少要有回归测试固定“正文内 `Space` / `ArrowLeft` / `ArrowRight` 仍能驱动共享翻页逻辑”
 - 这几条约束需要同时被代码和测试固定住；如果只写成实现注释，很容易在后续 UI 调整里被无意破坏
 
 ### 9.4 Reader 与浏览页的关系
