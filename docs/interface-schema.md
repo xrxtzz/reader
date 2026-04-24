@@ -918,6 +918,9 @@ interface MangaPagePosition {
 - progress / bookmark 基础读写
 - shelves / tags 基础能力
 - OPDS baseline
+- library create / update 的 storage、scan mode、metadata provider 配置
+- upload / manual import / scan / metadata refresh / thumbnail / text extract 的 `JobState`
+- quarantine entry 列表与 retry baseline
 
 ### 当前最主要的 schema 差距
 
@@ -938,17 +941,18 @@ interface MangaPagePosition {
 
 7. 当前返回很多仍更像表结构投影，而不是平台视图对象
 
-8. 上传 / 导入 / processing 相关 schema 还没有进入真实实现，服务端仍偏隐式流程
+8. 上传 / 导入 / processing 已有真实 job schema 和 Workbench 接入，但还不是完整 intake pipeline
+   仍缺 cancel、resumable / batch upload、batch progress、staging cleanup、derived asset cleanup 和更结构化的失败摘要
 
 ---
 
 ## 15. 推荐落地顺序
 
-1. 先稳定 library / ingest / job 的 admin schema
-2. 再统一分页 envelope
-3. 再让 search result 自带 summary
-4. 再给 detail payload 补通用块
-5. 再把 reading continuity schema 文档化并稳定下来
+1. 先统一分页 envelope
+2. 再让 search result 自带 summary
+3. 再给 detail payload 补通用块
+4. 再把 library / ingest / job 的 admin schema 从 baseline 收敛到可长期兼容
+5. 再把 reading continuity schema 扩到 manga chapter 和更多客户端
 6. 最后再围绕原生客户端和阅读器平台做能力裁剪
 
 ---

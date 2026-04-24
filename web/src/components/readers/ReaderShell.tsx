@@ -55,10 +55,6 @@ function isIgnoredKeyboardTarget(target: EventTarget | null) {
     return false;
   }
 
-  if (target.closest('[data-reader-keyboard-sink="true"]')) {
-    return false;
-  }
-
   if (target.closest('a, button, summary, [role="button"], [data-reader-interactive="true"]')) {
     return true;
   }
@@ -69,6 +65,14 @@ function isIgnoredKeyboardTarget(target: EventTarget | null) {
     || target instanceof HTMLTextAreaElement
     || target instanceof HTMLSelectElement
   );
+}
+
+function focusReaderShellNode(node: HTMLElement | null) {
+  if (!node) {
+    return;
+  }
+
+  node.focus({ preventScroll: true });
 }
 
 export function ReaderShell({
@@ -104,7 +108,6 @@ export function ReaderShell({
   onReaderKeyDown?: (event: ReaderKeyboardEvent) => boolean | void;
 }>) {
   const shellRef = useRef<HTMLDivElement | null>(null);
-  const keyboardSinkRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   const [leftPanelOpen, setLeftPanelOpen] = useState(false);
   const [activeRightPanelId, setActiveRightPanelId] = useState<string | null>(null);
@@ -125,14 +128,43 @@ export function ReaderShell({
   }
 
   useEffect(() => {
-    const keyboardSink = keyboardSinkRef.current;
-    if (!keyboardSink) {
+    const shell = shellRef.current;
+    if (!shell) {
       return;
     }
 
-    const focusTimer = window.setTimeout(() => keyboardSink.focus(), 0);
+    const focusTimer = window.setTimeout(() => focusReaderShellNode(shell), 0);
     return () => {
       window.clearTimeout(focusTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    const shell = shellRef.current;
+    if (!stage || !shell) {
+      return undefined;
+    }
+
+    function reclaimKeyboardFocus(event: Event) {
+      if (isIgnoredKeyboardTarget(event.target)) {
+        return;
+      }
+
+      const activeElement = document.activeElement;
+      if (activeElement === shell) {
+        return;
+      }
+
+      window.setTimeout(() => focusReaderShellNode(shell), 0);
+    }
+
+    stage.addEventListener('mousedown', reclaimKeyboardFocus, true);
+    stage.addEventListener('touchstart', reclaimKeyboardFocus, true);
+
+    return () => {
+      stage.removeEventListener('mousedown', reclaimKeyboardFocus, true);
+      stage.removeEventListener('touchstart', reclaimKeyboardFocus, true);
     };
   }, []);
 
@@ -269,14 +301,8 @@ export function ReaderShell({
         anyPanelOpen ? 'reader-panel-open' : '',
       ].filter(Boolean).join(' ')}
       tabIndex={0}
+      data-reader-shell="true"
     >
-      <div
-        ref={keyboardSinkRef}
-        className="reader-keyboard-sink"
-        aria-hidden="true"
-        tabIndex={-1}
-        data-reader-keyboard-sink="true"
-      />
       <header className="reader-topbar" data-reader-interactive="true">
         <div className="reader-topbar-inner">
           <div className="reader-topbar-side reader-topbar-side-start">

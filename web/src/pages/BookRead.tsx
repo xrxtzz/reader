@@ -48,7 +48,23 @@ interface EpubContentsSurface {
   window: Window;
 }
 
-const EPUB_FONT_FAMILY = '"Iowan Old Style", "Palatino Linotype", "Noto Serif SC", serif';
+type ReaderFontFamily = 'serif' | 'sans';
+
+const READER_FONT_FAMILIES: Record<ReaderFontFamily, {
+  label: string;
+  stack: string;
+}> = {
+  serif: {
+    label: '衬线',
+    stack: '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", serif',
+  },
+  sans: {
+    label: '黑体',
+    stack: '"Source Han Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif',
+  },
+};
+
+const DEFAULT_READER_FONT_FAMILY: ReaderFontFamily = 'serif';
 const EPUB_AUTO_SPREAD_MIN_WIDTH = 1180;
 const EPUB_AUTO_SPREAD_MIN_ASPECT_RATIO = 1.35;
 const EPUB_AUTO_SPREAD_MIN_COLUMN_WIDTH = 540;
@@ -59,7 +75,6 @@ const EPUB_THEME_RULES: Record<ReaderTheme, Record<string, Record<string, string
     body: {
       color: '#233044',
       'background-color': '#f7f1e7',
-      'font-family': EPUB_FONT_FAMILY,
       'line-height': '1.78',
       'padding-inline': '4vw',
     },
@@ -78,7 +93,6 @@ const EPUB_THEME_RULES: Record<ReaderTheme, Record<string, Record<string, string
     body: {
       color: '#4a2d1e',
       'background-color': '#f4e7d2',
-      'font-family': EPUB_FONT_FAMILY,
       'line-height': '1.8',
       'padding-inline': '4vw',
     },
@@ -97,7 +111,6 @@ const EPUB_THEME_RULES: Record<ReaderTheme, Record<string, Record<string, string
     body: {
       color: '#e6edf7',
       'background-color': '#0f1724',
-      'font-family': EPUB_FONT_FAMILY,
       'line-height': '1.82',
       'padding-inline': '4vw',
     },
@@ -187,6 +200,25 @@ function applyEpubTheme(rendition: Rendition, theme: ReaderTheme) {
 
 function applyEpubFontScale(rendition: Rendition, fontScale: number) {
   rendition.themes.fontSize(`${Math.round(fontScale * 100)}%`);
+}
+
+function resolveReaderFontStack(fontFamily: ReaderFontFamily) {
+  return READER_FONT_FAMILIES[fontFamily].stack;
+}
+
+function applyEpubFontFamily(rendition: Rendition, fontFamily: ReaderFontFamily) {
+  const stack = resolveReaderFontStack(fontFamily);
+  const themes = rendition.themes as typeof rendition.themes & {
+    override?: (name: string, value: string, priority?: boolean) => void;
+    font?: (value: string) => void;
+  };
+
+  if (typeof themes.override === 'function') {
+    themes.override('font-family', stack, true);
+    return;
+  }
+
+  themes.font?.(stack);
 }
 
 function resizeEpubRendition(rendition: Rendition, width: number, height: number, target?: string) {
@@ -338,6 +370,35 @@ function ThemeButtons({
   );
 }
 
+function FontFamilyButtons({
+  value,
+  onChange,
+}: {
+  value: ReaderFontFamily;
+  onChange: (value: ReaderFontFamily) => void;
+}) {
+  return (
+    <div className="reader-segmented-control">
+      {(Object.entries(READER_FONT_FAMILIES) as Array<[ReaderFontFamily, (typeof READER_FONT_FAMILIES)[ReaderFontFamily]]>).map(([fontFamily, config]) => (
+        <button
+          key={fontFamily}
+          type="button"
+          className={[
+            'button',
+            'button-secondary',
+            'button-compact',
+            'reader-segmented-button',
+            value === fontFamily ? 'is-active' : '',
+          ].filter(Boolean).join(' ')}
+          onClick={() => onChange(fontFamily)}
+        >
+          {config.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function EpubSpreadButtons({
   value,
   onChange,
@@ -404,6 +465,7 @@ export default function BookRead() {
   const txtRestoredRef = useRef(false);
   const epubThemeRef = useRef<ReaderTheme>('paper');
   const epubFontScaleRef = useRef(1);
+  const epubFontFamilyRef = useRef<ReaderFontFamily>(DEFAULT_READER_FONT_FAMILY);
   const epubSpreadPreferenceRef = useRef<EpubSpreadPreference>('auto');
 
   const [book, setBook] = useState<Book | null>(null);
@@ -420,6 +482,7 @@ export default function BookRead() {
   const [epubSpreadPreference, setEpubSpreadPreference] = useState<EpubSpreadPreference>('auto');
   const [epubViewport, setEpubViewport] = useState<EpubViewport>({ width: 0, height: 0 });
   const [txtContent, setTxtContent] = useState('');
+  const [readerFontFamily, setReaderFontFamily] = useState<ReaderFontFamily>(DEFAULT_READER_FONT_FAMILY);
   const [textScale, setTextScale] = useState(1);
   const [textLineHeight, setTextLineHeight] = useState(1.8);
   const [textColumnWidth, setTextColumnWidth] = useState(46);
@@ -441,6 +504,7 @@ export default function BookRead() {
 
   epubThemeRef.current = readerTheme;
   epubFontScaleRef.current = epubFontScale;
+  epubFontFamilyRef.current = readerFontFamily;
   epubSpreadPreferenceRef.current = epubSpreadPreference;
 
   useEffect(() => {
@@ -622,10 +686,12 @@ export default function BookRead() {
         registerEpubThemes(rendition);
         applyEpubTheme(rendition, epubThemeRef.current);
         applyEpubFontScale(rendition, epubFontScaleRef.current);
-        function focusReaderKeyboardSink() {
-          const keyboardSink = window.document.querySelector('[data-reader-keyboard-sink="true"]');
-          if (keyboardSink instanceof HTMLElement) {
-            keyboardSink.focus({ preventScroll: true });
+        applyEpubFontFamily(rendition, epubFontFamilyRef.current);
+
+        function focusReaderShell() {
+          const readerShell = window.document.querySelector('[data-reader-shell="true"]');
+          if (readerShell instanceof HTMLElement) {
+            readerShell.focus({ preventScroll: true });
           }
         }
 
@@ -679,7 +745,7 @@ export default function BookRead() {
 
             focusTimer = window.setTimeout(() => {
               focusTimer = null;
-              focusReaderKeyboardSink();
+              focusReaderShell();
             }, 0);
           }
 
@@ -688,22 +754,29 @@ export default function BookRead() {
           }
 
           contents.document.addEventListener('focusin', focusReaderSurface, true);
+          contents.document.addEventListener('mousedown', focusReaderSurface, true);
           contents.document.addEventListener('click', focusReaderSurface, true);
+          contents.document.addEventListener('touchstart', focusReaderSurface, true);
           contents.document.addEventListener('touchend', focusReaderSurface, true);
           contents.document.addEventListener('keydown', forwardContentKeyDown, true);
           contents.window.addEventListener('focus', focusReaderSurface, true);
           contents.window.addEventListener('keydown', forwardContentKeyDown, true);
           if (frameElement) {
+            frameElement.addEventListener('mousedown', focusReaderSurface, true);
             frameElement.addEventListener('focus', focusReaderSurface, true);
           }
+          focusReaderSurface();
           detachContentFocuses.add(() => {
             contents.document.removeEventListener('focusin', focusReaderSurface, true);
+            contents.document.removeEventListener('mousedown', focusReaderSurface, true);
             contents.document.removeEventListener('click', focusReaderSurface, true);
+            contents.document.removeEventListener('touchstart', focusReaderSurface, true);
             contents.document.removeEventListener('touchend', focusReaderSurface, true);
             contents.document.removeEventListener('keydown', forwardContentKeyDown, true);
             contents.window.removeEventListener('focus', focusReaderSurface, true);
             contents.window.removeEventListener('keydown', forwardContentKeyDown, true);
             if (frameElement) {
+              frameElement.removeEventListener('mousedown', focusReaderSurface, true);
               frameElement.removeEventListener('focus', focusReaderSurface, true);
             }
             if (focusTimer !== null) {
@@ -825,6 +898,7 @@ export default function BookRead() {
     }
 
     applyEpubFontScale(renditionRef.current, epubFontScale);
+    applyEpubFontFamily(renditionRef.current, readerFontFamily);
 
     if (!epubInitialDisplayReadyRef.current) {
       return;
@@ -842,7 +916,7 @@ export default function BookRead() {
     if (restoredTarget) {
       void renditionRef.current.display(restoredTarget);
     }
-  }, [book?.format, epubFontScale, epubSpreadPreference, epubViewport, initialEpubCfi]);
+  }, [book?.format, epubFontScale, epubSpreadPreference, epubViewport, initialEpubCfi, readerFontFamily]);
 
   useEffect(() => {
     let active = true;
@@ -1235,6 +1309,10 @@ export default function BookRead() {
         </section>
         <section className="reader-panel-section">
           <h3 className="reader-section-title">排版</h3>
+          <div className="reader-setting-group">
+            <span className="reader-setting-label">字体</span>
+            <FontFamilyButtons value={readerFontFamily} onChange={setReaderFontFamily} />
+          </div>
           <label className="reader-range-field">
             <span>{`字号 ${Math.round(epubFontScale * 100)}%`}</span>
             <input
@@ -1355,6 +1433,7 @@ export default function BookRead() {
       '--reader-text-width': `${textColumnWidth}rem`,
       '--reader-text-scale': String(textScale),
       '--reader-text-line-height': String(textLineHeight),
+      '--reader-text-font-family': resolveReaderFontStack(readerFontFamily),
     } as CSSProperties;
     readerContent = (
       <div
@@ -1408,6 +1487,10 @@ export default function BookRead() {
         </section>
         <section className="reader-panel-section">
           <h3 className="reader-section-title">排版</h3>
+          <div className="reader-setting-group">
+            <span className="reader-setting-label">字体</span>
+            <FontFamilyButtons value={readerFontFamily} onChange={setReaderFontFamily} />
+          </div>
           <label className="reader-range-field">
             <span>{`字号 ${Math.round(textScale * 100)}%`}</span>
             <input

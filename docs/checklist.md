@@ -192,12 +192,12 @@
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以阅读 EPUB | E3 | Web EPUB reader 已切到独立 route，改为先拉取 archived EPUB 二进制再交给 `epub.js`；首屏 blank / reflow 触发错位、整章跳页以及错误翻页目标等核心问题已修正，当前支持目录跳转、主题/字体调节、自动/手动分栏、共享 reader shell 下的键盘翻页基线和 CFI-based resume，并已有针对 `next()/prev()`、“reflow 跟最新 CFI” 以及 iframe 内 `keydown` 转发的回归测试，剩余主要是交互打磨和跨浏览器持续验收 |
+| [x] | 用户可以阅读 EPUB | E3 | Web EPUB reader 已切到独立 route，改为先拉取 archived EPUB 二进制再交给 `epub.js`；首屏 blank / reflow 触发错位、整章跳页以及错误翻页目标等核心问题已修正，当前支持目录跳转、主题/字体调节、serif/sans 字体选择、自动/手动分栏、共享 reader shell 下的键盘翻页基线和 CFI-based resume，并已有针对 `next()/prev()`、“reflow 跟最新 CFI” 以及 iframe 内 `keydown` 转发与 reader shell 回焦点的回归测试，剩余主要是交互打磨和跨浏览器持续验收 |
 | [x] | 用户可以阅读 PDF | E3 | 书籍与论文都已切到 dedicated PDF reader route，改为内容优先的 immersive reader chrome，支持 app-controlled pagination、drawer controls 和 page-based resume |
-| [x] | 用户可以阅读 TXT | E2 | 书籍 TXT 已补共享 reader route 和 scroll-ratio-based resume |
+| [x] | 用户可以阅读 TXT | E2 | 书籍 TXT 已补共享 reader route 和 scroll-ratio-based resume，并支持主题、字号、行高、栏宽和 serif/sans 字体选择 |
 | [x] | 用户可以阅读漫画章节 | E3 | Manga detail 已提供页面条带式阅读 |
 | [x] | 用户可以下载原始文件 | E1 | 后端已支持 |
-| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 与论文 PDF reader 已统一到内容优先、顶部/底部常驻的 immersive shell；桌面端键盘翻页和触摸手势基线已开始收口到共享 shell，但漫画 reader 仍未收敛到同一套外壳，跨浏览器和移动端手势也还需继续验收 |
+| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 与论文 PDF reader 已统一到内容优先、顶部/底部常驻的 immersive shell；桌面端键盘翻页、正文点击回收焦点和触摸手势基线已开始收口到共享 shell，但漫画 reader 仍未收敛到同一套外壳，Safari / 移动端等跨浏览器手势也还需继续验收 |
 
 ### 3.10 Reading Continuity
 

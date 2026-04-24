@@ -174,6 +174,7 @@ services:
 - upload / manual import 已补 fingerprint conflict guard，books / papers scan 也会按 fingerprint 复用既有记录；manga series directory 也开始记录 fingerprint 并用于 duplicate / rename reconcile
 - scan / `upload` / `manual_import` / `metadata_refresh` / `thumbnail` / `text_extract` 已统一进入 jobs，并补 coarse-grained stage / progress、source / target、quarantine path、failure code 和 retry baseline
 - processing v1 当前会在 scan 成功后自动补齐缺失或过期的 derived thumbnail / text 任务；缩略图会落到 `thumbnails/`，全文提取会落到 `derived/text/`
+- Workbench 已把 ingest jobs 与 processing jobs 分开展示，并提供 dedicated quarantine browser 与 retry 入口
 
 ### 4.3 Import Policy
 
@@ -353,14 +354,24 @@ services:
 
 ---
 
-## 9. 当前仓库近期必须落地的服务端约定
+## 9. 当前仓库已经落地的服务端约定
 
-1. 把 app-managed data root 作为正式配置概念写进部署文档和代码配置层。
-2. 把 library path 明确定义为 server-visible / container-visible 路径。
-3. 为 library 增加 `writable` 和 `import_policy` 一类的配置能力。
-4. 让 upload / scan / import 共享正式 job state，而不是只返回 ack。
-5. 把 staging、derived、quarantine 的目录职责从隐式实现提升为明确约定。
-6. 在 admin 中展示挂载校验、路径状态、任务状态和失败项。
+当前实现已经把这些服务端约定从文档目标推进成第一版基线：
+
+1. app-managed data root 已成为正式配置概念，数据库、搜索索引、缩略图、staging、quarantine 和 derived text 都围绕 runtime root 工作。
+2. library path 已按 server-visible / container-visible 路径处理，并受 `READER_MEDIA_ROOTS` 限制。
+3. library 已有 `writable`、`import_policy`、`scan_mode`、library 级 metadata downloader / image fetcher 配置。
+4. `scan`、`upload`、`manual_import`、`metadata_refresh`、`thumbnail`、`text_extract` 已共享正式 job state，而不是只返回 ack。
+5. `staging/uploads`、`derived/text`、`thumbnails`、`quarantine` 已有明确目录职责，并进入 Workbench 可观测面。
+6. admin 侧已展示挂载校验、路径状态、任务状态、失败项、quarantine 状态和 retry 入口。
+
+剩余重点不是重新证明这些概念，而是继续补齐：
+
+- cancel
+- staging 过期文件回收
+- orphaned derived assets 清理策略
+- 更细粒度的 batch ingest / processing progress
+- job 历史摘要和更结构化的失败原因
 
 ---
 

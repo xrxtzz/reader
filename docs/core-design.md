@@ -138,7 +138,7 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 - 自托管 runtime 语义已落到代码，包括 runtime root、media roots、目录选择、manual import、scan jobs 和 `scan_mode=auto/manual`
 - watcher 已有第一版 real-time monitoring 基线：递归 watch `auto` library，并对 create/write/remove/rename 触发重扫
 - 书籍、漫画、论文已经有统一方向上的 browse / detail 基线，其中书籍与论文已拆出独立 reader route，detail 与 read 不再耦合
-- 书籍 EPUB/PDF/TXT 与论文 PDF 已进入同一套 immersive reader shell，EPUB 也已有可用的分页、目录、主题和 CFI-based resume 基线
+- 书籍 EPUB/PDF/TXT 与论文 PDF 已进入同一套 immersive reader shell，EPUB 也已有可用的分页、目录、主题、字体选择和 CFI-based resume 基线
 
 当前最主要的问题不是“功能还没做”，而是“产品形态还没稳定”：
 
@@ -155,6 +155,7 @@ Web 是当前仓库最重要的直接交付物，但它不应该成为唯一真�
 - reader shell 需要维持稳定的 `top -> read -> bottom` 结构，顶部与底部是全宽但低噪音的固定轨道，不再回到上下浮窗式 chrome
 - 目录 / 书签 / 笔记 / 设置应通过显式入口打开左右边栏，避免常驻后台式三栏，也避免把所有动作塞回正文上方
 - EPUB 这类 reflowable reader 的正确性高度依赖底层阅读引擎：分页必须交给引擎的 `next()/prev()`，reflow 必须跟随最新 relocated CFI，而不是自己推算“页码”或跳转目标
+- 共享 reader 的键盘焦点应回收到可见、稳定的外层 shell；不要再依赖隐藏 focus sink 这类在 Safari 中不稳定的节点
 - 这些约束已经不只是经验，应该通过测试和设计文档一起固定下来，避免后续 session 在 UI 或交互收口时把 reader 行为改回去
 
 结论很明确：

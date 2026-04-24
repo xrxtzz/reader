@@ -158,7 +158,7 @@
 - manual import retry、manga series directory fingerprint 和 dedicated quarantine browser 已补进来
 - processing v1 已补上 `thumbnail` / `text_extract` job、`derived/text` / managed thumbnails，以及 scan 后的自动派生补任务
 - metadata 现在已有 library 级 metadata downloader / image fetcher 配置，书籍 / 漫画的远端 cover 也会下载到 managed thumbnail 路径
-- 但 cancel、processing 的更细粒度控制和更完整批量 ingest 仍未完成
+- 但 cancel、processing 的更细粒度控制、派生资源清理策略和更完整批量 ingest 仍未完成
 
 #### 退出条件
 
@@ -222,7 +222,8 @@
 
 - 书籍 EPUB/PDF/TXT 与论文 PDF 已进入共享 reader shell，detail 与 read 已解耦
 - reader chrome 已收口到固定的顶部 / 底部轨道 + 左右按需边栏，PDF 与 TXT 的进度、书签和设置已较稳定
-- EPUB 这条目前已修过 archive open、非零 viewport mount、`next()/prev()` 翻页和“reflow 追最新 CFI”这几类核心问题，并补了回归测试
+- EPUB 这条目前已修过 archive open、非零 viewport mount、`next()/prev()` 翻页、“reflow 追最新 CFI”、iframe 键盘转发和 reader shell 焦点回收这几类核心问题，并补了回归测试
+- EPUB / TXT 已支持在衬线和黑体阅读字体栈之间切换，避免把长文本阅读字体硬写死在单一系统字体上
 - 剩余主要是 reader 交互打磨、paper/manga 的完整验收，以及 EPUB 刷新链路的持续稳定性验证
 
 #### 退出条件
@@ -287,7 +288,8 @@
 
 - workbench 已能表达 mounted roots、library config、manual import、single-file upload 和 jobs，并开始显示 job stage / progress / source / target 运行态
 - 它现在也能显示 quarantine path、dedicated quarantine browser，并对 retryable failed jobs 提供 retry
-- 但它还不是完整运维工作台：cancel、processing 和更细粒度的 ingest 观测仍未接入
+- processing jobs 现在已和 ingest jobs 分开展示，覆盖 `thumbnail` / `text_extract` 的 source / target、stage / progress 和 retry
+- 但它还不是完整运维工作台：cancel、派生资源清理策略、job 历史摘要和更细粒度的 batch ingest 观测仍未接入
 
 #### 退出条件
 

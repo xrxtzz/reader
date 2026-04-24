@@ -1916,18 +1916,6 @@ img {
   outline: none;
 }
 
-.reader-keyboard-sink {
-  position: fixed;
-  left: -9999px;
-  top: auto;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .reader-theme-paper {
   --reader-shell-bg: #eceee7;
   --reader-shell-text: #243127;
@@ -2415,6 +2403,15 @@ img {
 .reader-range-field {
   display: grid;
   gap: 0.45rem;
+  color: var(--reader-muted-text);
+}
+
+.reader-setting-group {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.reader-setting-label {
   color: var(--reader-muted-text);
 }
 
@@ -2950,7 +2947,7 @@ img {
   line-height: var(--reader-text-line-height, 1.8);
   color: var(--reader-shell-text);
   font-size: calc(1rem * var(--reader-text-scale, 1));
-  font-family: "Iowan Old Style", "Palatino Linotype", "Noto Serif SC", serif;
+  font-family: var(--reader-text-font-family, var(--font-serif));
 }
 
 .page-strip {

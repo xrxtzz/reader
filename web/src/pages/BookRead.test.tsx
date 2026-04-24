@@ -25,6 +25,7 @@ const epubFactoryMock = vi.fn();
 const themeRegisterMock = vi.fn();
 const themeSelectMock = vi.fn();
 const themeFontSizeMock = vi.fn();
+const themeOverrideMock = vi.fn();
 const contentHookRegisterMock = vi.fn();
 
 interface MockRelocation {
@@ -241,6 +242,7 @@ function mockEpubRuntime() {
       register: themeRegisterMock,
       select: themeSelectMock,
       fontSize: themeFontSizeMock,
+      override: themeOverrideMock,
     },
   });
   epubFactoryMock.mockReturnValue({
@@ -392,6 +394,11 @@ describe('BookRead', () => {
     });
     expect(themeSelectMock).toHaveBeenCalledWith('reader-paper');
     expect(themeFontSizeMock).toHaveBeenCalledWith('100%');
+    expect(themeOverrideMock).toHaveBeenCalledWith(
+      'font-family',
+      '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", serif',
+      true,
+    );
     expect(resizeMock).not.toHaveBeenCalled();
 
     relocatedListener?.({
@@ -677,15 +684,70 @@ describe('BookRead', () => {
 
     registeredContentHook?.(createMockEpubContents(contentDocument).contents);
 
-    const keyboardSink = document.querySelector('[data-reader-keyboard-sink="true"]');
-    expect(keyboardSink).toBeInstanceOf(HTMLDivElement);
+    const readerShell = document.querySelector('[data-reader-shell="true"]');
+    expect(readerShell).toBeInstanceOf(HTMLDivElement);
 
     act(() => {
       paragraph.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
     });
 
     await waitFor(() => {
-      expect(document.activeElement).toBe(keyboardSink);
+      expect(document.activeElement).toBe(readerShell);
+    });
+  });
+
+  it('reclaims shared reader keyboard focus when EPUB text content is clicked', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'EPUB Fixture',
+      author: 'Reader',
+      format: 'epub',
+      file_size: 1024,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.35,
+      position: JSON.stringify({
+        kind: 'epub_cfi',
+        cfi: 'epubcfi(/6/2[chapter]!/4/2/8)',
+      }),
+      is_finished: false,
+    });
+    vi.spyOn(api, 'updateProgress').mockResolvedValue({ status: 'ok' });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04])),
+    );
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'EPUB Fixture' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(contentHookRegisterMock).toHaveBeenCalled();
+    });
+
+    const contentDocument = document.implementation.createHTMLDocument('epub-content');
+    const paragraph = contentDocument.createElement('p');
+    paragraph.textContent = 'Click target';
+    contentDocument.body.appendChild(paragraph);
+
+    registeredContentHook?.(createMockEpubContents(contentDocument).contents);
+
+    const readerShell = document.querySelector('[data-reader-shell="true"]');
+    expect(readerShell).toBeInstanceOf(HTMLDivElement);
+
+    act(() => {
+      paragraph.dispatchEvent(new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+      }));
+    });
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(readerShell);
     });
   });
 
@@ -800,6 +862,17 @@ describe('BookRead', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
     const slider = await screen.findByRole('slider');
+
+    themeOverrideMock.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '黑体' }));
+    await waitFor(() => {
+      expect(themeOverrideMock).toHaveBeenLastCalledWith(
+        'font-family',
+        '"Source Han Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif',
+        true,
+      );
+    });
+
     fireEvent.change(slider, { target: { value: '1.15' } });
     await waitFor(() => {
       expect(themeFontSizeMock).toHaveBeenLastCalledWith('115%');
@@ -1197,6 +1270,50 @@ describe('BookRead', () => {
     });
   });
 
+  it('reclaims shared reader keyboard focus when the PDF reading surface is clicked', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'PDF Fixture',
+      author: 'Reader',
+      format: 'pdf',
+      file_size: 2048,
+      page_count: 0,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.4,
+      position: JSON.stringify({
+        kind: 'pdf_page',
+        page: 4,
+      }),
+      is_finished: false,
+    });
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'PDF Fixture' })).toBeInTheDocument();
+    const stage = document.querySelector('.reader-stage');
+    const readerShell = document.querySelector('[data-reader-shell="true"]');
+
+    expect(stage).toBeInstanceOf(HTMLElement);
+    expect(readerShell).toBeInstanceOf(HTMLDivElement);
+
+    act(() => {
+      (stage as HTMLElement).dispatchEvent(new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+      }));
+    });
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(readerShell);
+    });
+  });
+
   it('turns PDF pages from pointer drags on the shared reader stage', async () => {
     vi.spyOn(api, 'getBook').mockResolvedValue({
       id: 'book-1',
@@ -1303,6 +1420,44 @@ describe('BookRead', () => {
         }),
         is_finished: false,
       });
+    });
+  });
+
+  it('applies the selected TXT font family to the shared reader surface', async () => {
+    vi.spyOn(api, 'getBook').mockResolvedValue({
+      id: 'book-1',
+      library_id: 'library-1',
+      title: 'TXT Fixture',
+      author: 'Reader',
+      format: 'txt',
+      file_size: 512,
+      added_at: '2026-04-20T00:00:00Z',
+      metadata_source: 'openlibrary',
+    });
+    vi.spyOn(api, 'getProgress').mockResolvedValue({
+      content_type: 'book',
+      content_id: 'book-1',
+      progress: 0.25,
+      position: JSON.stringify({
+        kind: 'scroll_ratio',
+        scroll_ratio: 0.25,
+      }),
+      is_finished: false,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('First line\nSecond line\nThird line'));
+
+    renderBookRead();
+
+    expect(await screen.findByRole('heading', { name: 'TXT Fixture' })).toBeInTheDocument();
+    expect(await screen.findByText(/First line/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    fireEvent.click(screen.getByRole('button', { name: '黑体' }));
+
+    await waitFor(() => {
+      expect((document.querySelector('.reader-surface-frame') as HTMLElement).style.getPropertyValue('--reader-text-font-family')).toBe(
+        '"Source Han Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", sans-serif',
+      );
     });
   });
 });
