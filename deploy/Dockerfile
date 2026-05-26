@@ -1,10 +1,11 @@
 # Stage 1: Build frontend
-FROM node:20-alpine AS frontend
+FROM node:22-bookworm-slim AS frontend
 WORKDIR /app/web
+RUN corepack enable && corepack prepare pnpm@9.15.9 --activate
 COPY web/package.json web/package-lock.json ./
-RUN npm ci
+RUN pnpm import && pnpm install --frozen-lockfile
 COPY web/ ./
-RUN npm run build
+RUN pnpm run build
 
 # Stage 2: Build Go server
 FROM golang:1.25-alpine AS backend

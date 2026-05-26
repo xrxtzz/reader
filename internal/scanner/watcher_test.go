@@ -286,6 +286,67 @@ func TestScannerReconcilesBookRenameByFingerprint(t *testing.T) {
 	}
 }
 
+func TestScannerSkipsGeneratedDirectories(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+
+	libraryPath := t.TempDir()
+	if err := os.WriteFile(filepath.Join(libraryPath, "real-book.txt"), []byte("read me"), 0o644); err != nil {
+		t.Fatalf("write real book: %v", err)
+	}
+	generatedPaths := []string{
+		filepath.Join(libraryPath, "node_modules", "pkg"),
+		filepath.Join(libraryPath, ".gomodcache", "module"),
+		filepath.Join(libraryPath, "web", "node_modules", "pkg"),
+	}
+	for _, dir := range generatedPaths {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir generated dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "LICENSE.txt"), []byte("not a book"), 0o644); err != nil {
+			t.Fatalf("write generated file: %v", err)
+		}
+	}
+
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Repo Root",
+		Type:         model.LibraryTypeBook,
+		Path:         libraryPath,
+		ScanMode:     "manual",
+		Writable:     false,
+		ImportPolicy: model.ImportReference,
+	})
+
+	sc := New(database, logger, nil)
+	if err := sc.ScanLibrary(lib); err != nil {
+		t.Fatalf("scan library: %v", err)
+	}
+
+	var books int
+	if err := database.QueryRow("SELECT COUNT(*) FROM books WHERE library_id = ?", lib.ID).Scan(&books); err != nil {
+		t.Fatalf("count books: %v", err)
+	}
+	if books != 1 {
+		t.Fatalf("expected only the real content file to be indexed, got %d", books)
+	}
+}
+
+func TestParseEpubOPFMetadataExtractsTitleISBNAndAuthor(t *testing.T) {
+	title, isbn, author := parseEpubOPFMetadata([]byte(`
+		<package xmlns:dc="http://purl.org/dc/elements/1.1/">
+			<metadata>
+				<dc:title>碟形世界</dc:title>
+				<dc:creator>特里·普拉切特</dc:creator>
+				<dc:identifier>urn:isbn:9787549621132</dc:identifier>
+			</metadata>
+		</package>
+	`))
+	if title != "碟形世界" || isbn != "9787549621132" || author != "特里·普拉切特" {
+		t.Fatalf("unexpected OPF metadata: title=%q isbn=%q author=%q", title, isbn, author)
+	}
+}
+
 func TestScannerReconcilesMangaSeriesRenameByFingerprint(t *testing.T) {
 	database := openScannerTestDB(t)
 	logger := newScannerTestLogger()

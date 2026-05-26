@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Book, Library, LibraryType } from '../api/client';
-import { EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
+import { ContentCover, EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
 
 const typeLabels: Record<LibraryType, string> = {
   book: '书籍',
@@ -86,7 +86,12 @@ export default function Collections() {
                 {featuredBooks.map((book) => (
                   <Link key={book.id} className="book-card shelf-book-card" to={`/books/${book.id}`}>
                     <div className="cover-frame">
-                      {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
+                      <ContentCover
+                        src={book.cover_url ? authUrl(book.cover_url) : undefined}
+                        alt={book.title}
+                        label={book.format.toUpperCase()}
+                        kind="book"
+                      />
                     </div>
                     <div className="card-copy">
                       <span>{book.format.toUpperCase()}</span>

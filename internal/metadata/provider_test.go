@@ -15,6 +15,7 @@ import (
 
 type fakeBookProvider struct {
 	name        string
+	isbnCalls   int
 	searchCalls int
 	result      *BookMetadata
 }
@@ -22,6 +23,7 @@ type fakeBookProvider struct {
 func (p *fakeBookProvider) Name() string { return p.name }
 
 func (p *fakeBookProvider) FetchByISBN(context.Context, string) (*BookMetadata, error) {
+	p.isbnCalls++
 	return nil, nil
 }
 
@@ -131,6 +133,29 @@ func TestFetchBookMetadataWithOptionsUsesSeparateImageProviders(t *testing.T) {
 	}
 	if metadataProvider.searchCalls != 1 || imageProvider.searchCalls != 1 {
 		t.Fatalf("expected metadata and image providers to be called once, got metadata=%d image=%d", metadataProvider.searchCalls, imageProvider.searchCalls)
+	}
+}
+
+func TestFetchBookMetadataUsesTitleForCollectionEvenWithISBN(t *testing.T) {
+	service, _ := newMetadataTestService(t)
+
+	provider := &fakeBookProvider{
+		name: "provider",
+		result: &BookMetadata{
+			Title: "Collection Result",
+		},
+	}
+	service.RegisterBookProvider(provider)
+
+	meta, err := service.FetchBookMetadata(context.Background(), "9787549621132", "碟形世界(1-6)")
+	if err != nil {
+		t.Fatalf("FetchBookMetadata: %v", err)
+	}
+	if meta == nil || meta.Title != "Collection Result" {
+		t.Fatalf("unexpected metadata: %+v", meta)
+	}
+	if provider.isbnCalls != 0 || provider.searchCalls != 1 {
+		t.Fatalf("expected collection lookup to skip ISBN, got isbn=%d search=%d", provider.isbnCalls, provider.searchCalls)
 	}
 }
 

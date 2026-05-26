@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Paper, ReadingProgress } from '../api/client';
-import { PdfReaderSurface } from '../components/readers/PdfReaderSurface';
+import { PdfReaderSurface, type PdfOutlineItem } from '../components/readers/PdfReaderSurface';
 import {
   ReaderShell,
   type ReaderKeyboardEvent,
@@ -84,6 +84,7 @@ export default function PaperRead() {
   const [page, setPage] = useState(1);
   const [pageCount, setPageCount] = useState(0);
   const [pageInput, setPageInput] = useState('1');
+  const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
   const [zoom, setZoom] = useState(1);
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>('paper');
   const [loading, setLoading] = useState(true);
@@ -224,9 +225,37 @@ export default function PaperRead() {
 
   const leftPanel = {
     id: 'location',
-    label: '位置',
+    label: '目录',
     content: (
       <div className="reader-panel-stack">
+        <section className="reader-panel-section reader-panel-section-fill">
+          {outline.length > 0 ? (
+            <div className="reader-outline-list" role="list">
+              {outline.map((item, index) => {
+                const nextItem = outline[index + 1];
+                const isActive = page >= item.page && (!nextItem || page < nextItem.page);
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={[
+                      'reader-outline-button',
+                      `reader-outline-depth-${item.depth}`,
+                      isActive ? 'is-active' : '',
+                    ].filter(Boolean).join(' ')}
+                    onClick={() => void persistPage(item.page)}
+                  >
+                    <span className="reader-outline-label">{item.title}</span>
+                    <span className="reader-outline-page">{`第 ${item.page} 页`}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="reader-panel-empty">这个 PDF 没有可读取的目录。</p>
+          )}
+        </section>
         <section className="reader-panel-section">
           <form
             className="reader-inline-form"
@@ -455,7 +484,7 @@ export default function PaperRead() {
         positionLabel: currentProgressLabel,
         progressValue: effectiveProgress,
         progressLabel: `${Math.round(effectiveProgress * 100)}%`,
-        helperLabel: '方向键 / Space 翻页，B/N/S 右栏',
+        helperLabel: '方向键 / Space 翻页，L 目录，B/N/S 右栏',
         previousLabel: '上一页',
         nextLabel: '下一页',
         canPrevious: page > 1,
@@ -471,6 +500,7 @@ export default function PaperRead() {
           page={page}
           zoom={zoom}
           onPageCountChange={setPageCount}
+          onOutlineChange={setOutline}
         />
       )}
       surfaceStyle={surfaceStyle}

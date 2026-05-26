@@ -255,8 +255,34 @@ Surface 应尽量克制，优先使用：
 - 优先简洁、规则、可扫描的图标体系
 - 管理动作和状态图标要稳定复用
 - 空状态插画如果需要，应低饱和、低叙事感，不抢内容对象风头
+- 当前 Web 基线的功能图标统一使用 `lucide-react`，不要再写 emoji、文本符号或临时手绘 SVG
+- 缺失封面统一走共享 `ContentCover` 原语，使用低饱和背景、内容类型标签和 lucide 图标，不在页面内各自 hardcode 纯文本占位
+- 只有页面级视觉资产、品牌背景、空状态插画、封面类占位等需要位图质感的场景才走 Image Gen 生成；小尺寸功能图标保持矢量图标体系，确保 stroke、对齐和可访问语义一致
 
 不要为了“活泼”加入与阅读场景不匹配的大量拟物插画。
+
+### 5.4.1 当前生成式视觉基线
+
+当前前端翻新的概念源是：
+
+- `artifacts/design/reader-redesign-board.png`
+  覆盖登录、Dashboard、馆藏 / 搜索、详情页、Reader、Workbench 六个主要页面族
+- `web/public/generated/login-forest.png`
+  登录页左侧背景资产
+
+这轮落地后的设计语言固定为：
+
+- `Quiet Workstation`：冷白工作台，不走暖米色书城，也不走通用 SaaS 后台
+- 基底：`#f4f6f2` / `#f8faf6`
+- 面板：`#ffffff`，用 `#dfe5dc` 细边框表达结构
+- 主动作与选中态：深绿 `#1f6b49`，hover / emphasis 使用 `#13442f`
+- 次级强调：静态蓝 `#315c9a`
+- 状态色：成功绿、琥珀 warning、砖红 danger，只表达状态，不做装饰
+- 圆角：基础面板、列表、输入、按钮默认 `8px`；不要回到大圆角卡片堆叠
+- 阴影：只在 hover、登录卡片、reader chrome 等少数需要浮起的地方出现
+- Reader chrome：阅读器允许使用深色顶部 / 底部轨道，但不把深色主题扩散到全站
+
+后续改 UI 时，优先继承这些 token 和组件规则；如果要换方向，先重新生成整组页面概念并更新本节。
 
 ### 5.5 文案语气
 
@@ -568,7 +594,7 @@ Reader 内的控件应满足：
 - 目录、进度、章节跳转、书签、返回入口稳定可达
 - 左右信息区在阅读态默认收起，由显式入口点击后出现；顶部和底部保持常驻，不用上下浮窗
 - 左右边栏可以独立展开，不要求互斥；用户应能在需要时同时看到目录和右侧信息栏
-- 左侧边栏优先承载目录 / 章节跳转，右侧边栏优先承载摘要、书签、笔记与设置
+- 左侧边栏优先承载目录 / 章节跳转，右侧边栏优先承载摘要、书签、笔记与设置；论文 PDF 可读取文件自带 outline 作为目录，缺失时保留页码跳转
 - 左右边栏应尽量贯通正文内容区的全高；必要时允许覆盖正文，不要求把正文整体重新排版成后台式三栏
 - reader 内的按钮、标签切换和侧栏项避免大圆角 marketing-card 语言；优先使用低半径的 pane / list / tab 结构，更接近书页边注和目录，而不是后台胶囊按钮墙
 - 控件层级简单，不出现多层悬浮工具箱
@@ -666,7 +692,35 @@ Workbench 推荐模式：
 
 ---
 
-## 12. 明确禁止的风格与模式
+## 12. 生成式设计工作流
+
+当前项目允许用生成式视觉作为设计输入，但必须沉淀为可维护的代码和文档，不把截图当 UI。
+
+标准流程：
+
+1. 先从当前产品信息架构出发生成整组页面概念，不只生成单个 hero。当前至少覆盖登录、Dashboard、Collection / Search、Detail、Reader、Workbench。
+2. 抽取 token：背景、面板、边框、文字、主动作、状态色、圆角、阴影、字体、列表密度、阅读器 chrome。
+3. 抽取组件族：app shell、topbar、sidebar、button、badge、panel、stat card、list row、cover card / `ContentCover`、filter rail、reader bar、workbench status row。
+4. 抽取图标策略：功能图标使用统一矢量库；禁止 emoji、文本符号、一次性手绘 SVG；位图资产只用于背景、插画、封面占位等图像角色。
+5. 实现时先更新 shared primitives 和 CSS tokens，再逐页落地，避免页面各写各的。
+6. 每轮视觉落地必须跑 `cd web && npm run build` 和 `cd web && npm run lint`；涉及组件行为或文案断言时同步更新测试。
+7. 浏览器验收必须覆盖主要路径：登录、Dashboard、书架、搜索、详情、Reader、Workbench；截图放到 `artifacts/redesign-qa/`。
+8. 最终交付前用 `view_image` 同时检查概念图和最新浏览器截图，记录明显偏差并修掉可修项。
+
+当前已验证的截图基线：
+
+- `artifacts/redesign-qa/login-desktop.png`
+- `artifacts/redesign-qa/dashboard-desktop.png`
+- `artifacts/redesign-qa/collections-desktop.png`
+- `artifacts/redesign-qa/search-desktop.png`
+- `artifacts/redesign-qa/book-detail-desktop.png`
+- `artifacts/redesign-qa/reader-desktop.png`
+- `artifacts/redesign-qa/workbench-desktop.png`
+- `artifacts/redesign-qa/login-mobile.png`
+
+---
+
+## 13. 明确禁止的风格与模式
 
 后续实现中，以下方向默认不采用：
 
@@ -680,7 +734,7 @@ Workbench 推荐模式：
 
 ---
 
-## 13. 实现约束
+## 14. 实现约束
 
 后续前端重写时，应先落实这些基础设施：
 
@@ -695,7 +749,7 @@ Workbench 推荐模式：
 
 ---
 
-## 14. 参考链接
+## 15. 参考链接
 
 以下来源用于支撑上述原则：
 

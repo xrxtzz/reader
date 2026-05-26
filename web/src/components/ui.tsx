@@ -1,4 +1,15 @@
 import type { PropsWithChildren, ReactNode } from 'react';
+import { ReaderIcon } from './icons';
+import type { ReaderIconName } from './icons';
+
+type ContentCoverKind = 'book' | 'manga' | 'paper' | 'file';
+
+const coverIconByKind: Record<ContentCoverKind, ReaderIconName> = {
+  book: 'book',
+  manga: 'library',
+  paper: 'file',
+  file: 'archive',
+};
 
 export function Panel({
   title,
@@ -79,6 +90,31 @@ export function PageHeader({
         {description ? <p className="page-description">{description}</p> : null}
       </div>
       {actions ? <div className="page-actions">{actions}</div> : null}
+    </div>
+  );
+}
+
+export function ContentCover({
+  src,
+  alt,
+  label,
+  kind = 'file',
+}: {
+  src?: string;
+  alt: string;
+  label: string;
+  kind?: ContentCoverKind;
+}) {
+  if (src) {
+    return <img src={src} alt={alt} />;
+  }
+
+  return (
+    <div className={`cover-fallback content-cover-fallback is-${kind}`}>
+      <span className="content-cover-icon" aria-hidden="true">
+        <ReaderIcon name={coverIconByKind[kind]} size={24} />
+      </span>
+      <span className="content-cover-label">{label}</span>
     </div>
   );
 }

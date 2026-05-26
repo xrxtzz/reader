@@ -63,7 +63,7 @@ export function findLibraryPathConflict(
 }
 
 export function describeLibraryPathConflict(path: string, conflict: LibraryPathConflictMatch): string {
-  return `Selected path ${normalizeLibraryPath(path)} conflicts with existing library "${conflict.name}" (${normalizeLibraryPath(conflict.path)}).`;
+  return `所选路径 ${normalizeLibraryPath(path)} 与已有馆藏「${conflict.name}」（${normalizeLibraryPath(conflict.path)}）冲突。`;
 }
 
 export function findSourceRootForPath(path: string, roots: Array<{ path: string }>): string {

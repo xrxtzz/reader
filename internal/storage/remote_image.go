@@ -24,6 +24,9 @@ func DownloadRemoteImage(ctx context.Context, imageURL, targetDir, targetStem st
 	if err != nil {
 		return "", err
 	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+	req.Header.Set("Referer", imageReferer(imageURL))
 
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
@@ -72,6 +75,17 @@ func DownloadRemoteImage(ctx context.Context, imageURL, targetDir, targetStem st
 	}
 
 	return targetPath, nil
+}
+
+func imageReferer(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "https://book.douban.com/"
+	}
+	if strings.HasSuffix(parsed.Host, "doubanio.com") {
+		return "https://book.douban.com/"
+	}
+	return parsed.Scheme + "://" + parsed.Host + "/"
 }
 
 func imageExtension(contentType, rawURL string, data []byte) string {

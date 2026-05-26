@@ -3,6 +3,7 @@ import type { CSSProperties, FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { BatchReadingProgressMap, ReadingContentType, ReadingProgress, SearchResultType } from '../api/client';
+import { ReaderIcon } from '../components/icons';
 import { EmptyState } from '../components/ui';
 
 type SearchTab = 'all' | SearchResultType;
@@ -399,7 +400,9 @@ export default function Search() {
       <section className="search-reference-hero">
         <div className="search-reference-title-row">
           <h1 className="search-reference-title">搜索</h1>
-          <span className="search-reference-info" aria-hidden="true">i</span>
+          <span className="search-reference-info" aria-hidden="true">
+            <ReaderIcon name="info" size={15} />
+          </span>
         </div>
 
         <form className="search-reference-query-row" onSubmit={handleSubmit}>
@@ -420,7 +423,7 @@ export default function Search() {
                 }}
                 aria-label="清空关键词"
               >
-                ×
+                <ReaderIcon name="x" size={15} />
               </button>
             ) : null}
           </div>
@@ -489,7 +492,9 @@ export default function Search() {
                       <span>{result.statusLabel}</span>
                     </div>
 
-                    <span className="search-reference-more" aria-hidden="true">···</span>
+                    <span className="search-reference-more" aria-hidden="true">
+                      <ReaderIcon name="more" size={18} />
+                    </span>
                   </Link>
                 );
               })

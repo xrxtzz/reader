@@ -1,0 +1,11 @@
+.git
+.gocache
+.gomodcache
+.gotmp
+.npm-cache
+.runtime-ui
+artifacts
+web/node_modules
+web/dist
+web/.npm-cache
+**/.DS_Store

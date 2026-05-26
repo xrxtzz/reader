@@ -296,6 +296,7 @@
 - source
 - locked
 - external identifiers
+- rating summary, when the provider exposes a stable public score/count
 
 未来应支持：
 
@@ -877,6 +878,9 @@ Workbench 现已把 ingest / processing 分开展示；更复杂 intake、cancel
 - `file_size`
 - `page_count`
 - `metadata_source`
+- `metadata_ref`
+- `rating_average`
+- `rating_count`
 - `metadata_locked`
 - `added_at`
 - `updated_at`
@@ -897,6 +901,8 @@ Workbench 现已把 ingest / processing 分开展示；更复杂 intake、cancel
     "file_size": 12345,
     "cover_url": "/api/v1/books/book-id/cover",
     "page_count": 320,
+    "rating_average": 8.6,
+    "rating_count": 1200,
     "publish_date": "2024-01-01",
     "language": "zh",
     "added_at": "2026-04-20T10:00:00Z",
@@ -913,6 +919,12 @@ Workbench 现已把 ingest / processing 分开展示；更复杂 intake、cancel
   },
   "metadata": {
     "source": "google_books",
+    "external_ids": {
+      "google_books": "volume-id"
+    },
+    "rating_average": 8.6,
+    "rating_count": 1200,
+    "rating_scale": 10,
     "locked": false
   },
   "organization": {

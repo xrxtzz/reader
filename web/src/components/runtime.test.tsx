@@ -44,20 +44,20 @@ describe('LibrarySourceList', () => {
       />,
     );
 
-    expect(screen.getByText('available')).toBeInTheDocument();
-    expect(screen.getByText('Mounted, recognized as a directory, and readable by the server runtime.')).toBeInTheDocument();
-    expect(screen.getByText('exists · directory · readable')).toBeInTheDocument();
+    expect(screen.getByText('可用')).toBeInTheDocument();
+    expect(screen.getByText('已挂载、是目录，且服务端可读取。')).toBeInTheDocument();
+    expect(screen.getByText('存在 · 目录 · 可读')).toBeInTheDocument();
 
-    expect(screen.getByText('invalid')).toBeInTheDocument();
-    expect(screen.getByText('The path exists, but it is not a directory and cannot host a library.')).toBeInTheDocument();
+    expect(screen.getByText('无效')).toBeInTheDocument();
+    expect(screen.getByText('路径存在，但不是目录，不能承载馆藏。')).toBeInTheDocument();
     expect(screen.getByText('path is not a directory')).toBeInTheDocument();
 
-    expect(screen.getByText('inaccessible')).toBeInTheDocument();
-    expect(screen.getByText('The path exists as a directory, but the server cannot read it right now.')).toBeInTheDocument();
+    expect(screen.getByText('不可访问')).toBeInTheDocument();
+    expect(screen.getByText('路径是目录，但服务端当前无法读取。')).toBeInTheDocument();
     expect(screen.getByText('permission denied')).toBeInTheDocument();
 
     expect(screen.getByRole('heading', { name: 'missing' })).toBeInTheDocument();
-    expect(screen.getByText('Configured in runtime roots, but the path does not currently exist.')).toBeInTheDocument();
+    expect(screen.getByText('已配置为运行时根目录，但路径当前不存在。')).toBeInTheDocument();
     expect(screen.getByText('stat /media/missing: no such file or directory')).toBeInTheDocument();
   });
 });
@@ -87,12 +87,12 @@ describe('JobList', () => {
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'metadata refresh' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '元数据刷新' })).toBeInTheDocument();
     expect(screen.getByText('Crossref rate limited the refresh request')).toBeInTheDocument();
-    expect(screen.getByText('library papers · resource paper-1 · metadata refresh request')).toBeInTheDocument();
-    expect(screen.getByText('applying metadata · 80% · error metadata_refresh_failed')).toBeInTheDocument();
-    expect(screen.getByLabelText('Job progress 80%')).toBeInTheDocument();
-    expect(screen.getByText('failed')).toBeInTheDocument();
+    expect(screen.getByText('馆藏 papers · 资源 paper-1 · 元数据刷新请求')).toBeInTheDocument();
+    expect(screen.getByText('写入元数据 · 80% · 错误 metadata_refresh_failed')).toBeInTheDocument();
+    expect(screen.getByLabelText('任务进度 80%')).toBeInTheDocument();
+    expect(screen.getByText('失败')).toBeInTheDocument();
   });
 });
 
@@ -130,10 +130,10 @@ describe('QuarantineList', () => {
 
     expect(screen.getByRole('heading', { name: 'retry.epub' })).toBeInTheDocument();
     expect(screen.getByText('scan failed')).toBeInTheDocument();
-    expect(screen.getByText('library Books · manual import · attempt 1 · error import_scan_failed')).toBeInTheDocument();
-    expect(screen.getByText('Quarantine /data/quarantine/library-1/job-1/retry.epub')).toBeInTheDocument();
-    expect(screen.getByText('file · 128 B')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.getByText('present')).toBeInTheDocument();
+    expect(screen.getByText('馆藏 Books · 手动导入 · 第 1 次 · 错误 import_scan_failed')).toBeInTheDocument();
+    expect(screen.getByText('隔离 /data/quarantine/library-1/job-1/retry.epub')).toBeInTheDocument();
+    expect(screen.getByText('文件 · 128 B')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.getByText('仍存在')).toBeInTheDocument();
   });
 });

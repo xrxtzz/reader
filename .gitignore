@@ -8,6 +8,7 @@ web/dist/
 !web/dist/.gitkeep
 web/.env.local
 web/.env.*.local
+.npm-cache/
 
 # IDE
 .idea/
@@ -27,7 +28,11 @@ Thumbs.db
 *.db-wal
 *.bleve/
 /.runtime/
+/.runtime-ui/
 /data/
+.gocache/
+.gomodcache/
+.gotmp/
 
 # Config with secrets
 config.yaml

@@ -32,7 +32,7 @@ export default function Login() {
     try {
       await login(username, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed');
+      setError(err instanceof Error ? err.message : '登录失败');
     } finally {
       setSubmitting(false);
     }
@@ -42,39 +42,31 @@ export default function Login() {
     <div className="auth-page">
       <div className="auth-panel">
         <div className="auth-copy">
+          <div className="auth-copy-shade" aria-hidden="true" />
           <div className="brand-lockup auth-brand">
             <div className="brand-mark" aria-hidden="true">
               <span>XR</span>
             </div>
             <div className="brand-copy">
-              <p className="eyebrow">Self-hosted reading service</p>
-              <h1>Sign in to your reading workstation</h1>
-              <p>
-                A calmer web surface for personal books, manga, and papers. Reading stays focused; ingest and runtime
-                operations stay legible.
-              </p>
+              <h1>登录你的阅读服务器</h1>
+              <p>连接个人数字书馆，继续阅读、整理馆藏和处理导入任务。</p>
             </div>
           </div>
 
-          <div className="auth-principles">
-            <div className="auth-principle">
-              <h2>Quiet</h2>
-              <p>Paper-toned surfaces, readable typography, and low-noise navigation.</p>
-            </div>
-            <div className="auth-principle">
-              <h2>Structured</h2>
-              <p>Stable paths for dashboard, collections, detail, reader, and workbench.</p>
-            </div>
-            <div className="auth-principle">
-              <h2>Operable</h2>
-              <p>Mounted sources, jobs, and metadata flow stay visible instead of hidden behind one-off actions.</p>
-            </div>
+          <div className="auth-server-meta">
+            <span>本地实例</span>
+            <span>REST + OPDS</span>
+            <span>私有内容</span>
           </div>
         </div>
 
         <form className="auth-form" onSubmit={handleSubmit}>
+          <div className="auth-form-head">
+            <h2>进入工作站</h2>
+            <p>使用服务端账号登录。</p>
+          </div>
           <label className="field">
-            <span className="field-label">Username</span>
+            <span className="field-label">用户名</span>
             <input
               className="text-input"
               value={username}
@@ -85,7 +77,7 @@ export default function Login() {
           </label>
 
           <label className="field">
-            <span className="field-label">Password</span>
+            <span className="field-label">密码</span>
             <input
               className="text-input"
               type="password"
@@ -99,7 +91,7 @@ export default function Login() {
           {error ? <p className="form-error">{error}</p> : null}
 
           <button type="submit" className="button button-primary button-block" disabled={submitting}>
-            {submitting ? 'Signing in…' : 'Sign in'}
+            {submitting ? '登录中…' : '登录'}
           </button>
         </form>
       </div>

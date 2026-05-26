@@ -22,11 +22,15 @@ import (
 type testBookProvider struct {
 	name   string
 	result *metadata.BookMetadata
+	err    error
 }
 
 func (p *testBookProvider) Name() string { return p.name }
 
 func (p *testBookProvider) FetchByISBN(context.Context, string) (*metadata.BookMetadata, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
 	if p.result == nil {
 		return nil, nil
 	}
@@ -35,6 +39,9 @@ func (p *testBookProvider) FetchByISBN(context.Context, string) (*metadata.BookM
 }
 
 func (p *testBookProvider) SearchByTitle(context.Context, string) (*metadata.BookMetadata, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
 	if p.result == nil {
 		return nil, nil
 	}
@@ -109,14 +116,17 @@ func TestRefreshBookMetadataQueuesJobAndUpdatesRecord(t *testing.T) {
 	srv.metadata.RegisterBookProvider(&testBookProvider{
 		name: "test_book",
 		result: &metadata.BookMetadata{
-			Title:       "New Title",
-			Author:      "New Author",
-			Publisher:   "New Publisher",
-			ISBN:        "9781234567890",
-			Language:    "zh",
-			PublishDate: "2024-01-01",
-			PageCount:   320,
-			CoverURL:    coverServer.URL + "/covers/new-title.jpg",
+			Title:         "New Title",
+			Author:        "New Author",
+			Publisher:     "New Publisher",
+			ISBN:          "9781234567890",
+			Language:      "zh",
+			PublishDate:   "2024-01-01",
+			PageCount:     320,
+			ExternalID:    "test:book:123",
+			RatingAverage: 8.6,
+			RatingCount:   1200,
+			CoverURL:      coverServer.URL + "/covers/new-title.jpg",
 		},
 	})
 
@@ -137,19 +147,25 @@ func TestRefreshBookMetadataQueuesJobAndUpdatesRecord(t *testing.T) {
 
 	waitForJobStatus(t, database, ack.JobID, model.JobStatusSucceeded)
 
-	var title, author, publisher, isbn, language, publishDate, source, coverPath string
+	var title, author, publisher, isbn, language, publishDate, source, metadataRef, coverPath string
 	var pageCount int
+	var ratingAverage float64
+	var ratingCount int
 	err = database.QueryRow(
 		`SELECT title, author, publisher, COALESCE(isbn, ''), COALESCE(language, ''), COALESCE(publish_date, ''),
-		        COALESCE(page_count, 0), COALESCE(metadata_source, ''), COALESCE(cover_path, '')
+		        COALESCE(page_count, 0), COALESCE(metadata_source, ''), COALESCE(metadata_ref, ''),
+		        COALESCE(rating_average, 0), COALESCE(rating_count, 0), COALESCE(cover_path, '')
 		   FROM books WHERE id = ?`,
 		bookID,
-	).Scan(&title, &author, &publisher, &isbn, &language, &publishDate, &pageCount, &source, &coverPath)
+	).Scan(&title, &author, &publisher, &isbn, &language, &publishDate, &pageCount, &source, &metadataRef, &ratingAverage, &ratingCount, &coverPath)
 	if err != nil {
 		t.Fatalf("query updated book: %v", err)
 	}
 	if title != "New Title" || author != "New Author" || publisher != "New Publisher" || isbn != "9781234567890" || language != "zh" || publishDate != "2024-01-01" || pageCount != 320 || source != "test_book" {
 		t.Fatalf("unexpected book metadata: title=%q author=%q publisher=%q isbn=%q language=%q publish_date=%q page_count=%d source=%q", title, author, publisher, isbn, language, publishDate, pageCount, source)
+	}
+	if metadataRef != "test:book:123" || ratingAverage != 8.6 || ratingCount != 1200 {
+		t.Fatalf("unexpected rating metadata: ref=%q average=%v count=%d", metadataRef, ratingAverage, ratingCount)
 	}
 	if coverPath == "" {
 		t.Fatal("expected managed cover path to be stored")
@@ -240,6 +256,46 @@ func TestRefreshBookMetadataUsesSeparateImageProviderOrder(t *testing.T) {
 	}
 	if !strings.HasPrefix(coverPath, srv.thumbnailRootPath()) {
 		t.Fatalf("expected managed cover path, got %q", coverPath)
+	}
+}
+
+func TestRefreshBookMetadataPersistsProviderErrorCode(t *testing.T) {
+	srv, database, token := newMetadataRefreshTestServer(t)
+	libraryID := insertTestLibrary(t, database, model.LibraryTypeBook)
+	bookID := uuid.New().String()
+	_, err := database.Exec(
+		"INSERT INTO books (id, library_id, title, format, file_path) VALUES (?, ?, ?, ?, ?)",
+		bookID, libraryID, "Blocked Book", "epub", "/tmp/blocked.epub",
+	)
+	if err != nil {
+		t.Fatalf("insert book: %v", err)
+	}
+
+	srv.metadata.RegisterBookProvider(&testBookProvider{
+		name: "blocked_provider",
+		err:  metadata.NewProviderError("blocked_provider", metadata.ErrorCodeProviderBlocked, "provider blocked request", nil),
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/books/"+bookID+"/metadata/refresh", nil)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var ack struct {
+		JobID string `json:"job_id"`
+	}
+	decodeJSONResponse(t, resp, &ack)
+	waitForJobStatusAllowFailure(t, database, ack.JobID, model.JobStatusFailed)
+
+	var status, message, errorCode string
+	if err := database.QueryRow("SELECT status, COALESCE(message, ''), COALESCE(error_code, '') FROM jobs WHERE id = ?", ack.JobID).Scan(&status, &message, &errorCode); err != nil {
+		t.Fatalf("query job: %v", err)
+	}
+	if errorCode != metadata.ErrorCodeProviderBlocked {
+		t.Fatalf("error_code = %q, want %q", errorCode, metadata.ErrorCodeProviderBlocked)
+	}
+	if !strings.Contains(message, "provider blocked request") {
+		t.Fatalf("expected provider message, got %q", message)
 	}
 }
 
@@ -425,6 +481,27 @@ func waitForJobStatus(t *testing.T, database *sql.DB, jobID string, expected mod
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for job %q to reach %q, last status=%q", jobID, expected, status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func waitForJobStatusAllowFailure(t *testing.T, database *sql.DB, jobID string, expected model.JobStatus) {
+	t.Helper()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var status string
+		var message string
+		err := database.QueryRow("SELECT status, COALESCE(message, '') FROM jobs WHERE id = ?", jobID).Scan(&status, &message)
+		if err != nil {
+			t.Fatalf("query job %q: %v", jobID, err)
+		}
+		if status == string(expected) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for job %q to reach %q, last status=%q message=%q", jobID, expected, status, message)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

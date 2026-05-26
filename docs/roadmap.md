@@ -221,7 +221,7 @@
 #### 当前进度
 
 - 书籍 EPUB/PDF/TXT 与论文 PDF 已进入共享 reader shell，detail 与 read 已解耦
-- reader chrome 已收口到固定的顶部 / 底部轨道 + 左右按需边栏，PDF 与 TXT 的进度、书签和设置已较稳定
+- reader chrome 已收口到固定的顶部 / 底部轨道 + 左右按需边栏，PDF 与 TXT 的进度、书签和设置已较稳定；论文 PDF 已开始使用 PDF outline 作为左侧目录导航
 - EPUB 这条目前已修过 archive open、非零 viewport mount、`next()/prev()` 翻页、“reflow 追最新 CFI”、iframe 键盘转发和 reader shell 焦点回收这几类核心问题，并补了回归测试
 - EPUB / TXT 已支持在衬线和黑体阅读字体栈之间切换，避免把长文本阅读字体硬写死在单一系统字体上
 - 剩余主要是 reader 交互打磨、paper/manga 的完整验收，以及 EPUB 刷新链路的持续稳定性验证
@@ -352,7 +352,7 @@
 #### 退出条件
 
 - 搜索不仅能按标题工作
-- metadata 工作流更可信、更可解释
+- metadata 工作流更可信、更可解释；provider 失败、限流和无匹配需要作为结构化状态进入 jobs / detail / workbench，而不是只在日志里消失
 - UI 能表达数据来源及变化方式
 
 ---

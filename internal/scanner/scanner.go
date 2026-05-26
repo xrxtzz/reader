@@ -2,8 +2,10 @@ package scanner
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log/slog"
@@ -92,6 +94,9 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 			return nil // skip inaccessible files
 		}
 		if d.IsDir() {
+			if path != lib.Path && shouldSkipScannedDir(d.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
@@ -153,7 +158,12 @@ func (s *Scanner) scanBooks(lib model.Library) error {
 
 		var isbn, author string
 		if format == "epub" {
-			isbn, author = extractEpubMetadata(path)
+			epubTitle, extractedISBN, extractedAuthor := extractEpubMetadata(path)
+			if epubTitle != "" {
+				title = epubTitle
+			}
+			isbn = extractedISBN
+			author = extractedAuthor
 			if isbn != "" {
 				s.log.Info("extracted ISBN from EPUB", "path", path, "isbn", isbn)
 			}
@@ -235,6 +245,9 @@ func (s *Scanner) fetchBookMetadataAsync(lib model.Library, bookID, isbn, title 
 		publish_date = CASE WHEN ? != '' THEN ? ELSE publish_date END,
 		page_count = CASE WHEN ? > 0 THEN ? ELSE page_count END,
 		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
+		metadata_ref = CASE WHEN ? != '' THEN ? ELSE metadata_ref END,
+		rating_average = CASE WHEN ? > 0 THEN ? ELSE rating_average END,
+		rating_count = CASE WHEN ? > 0 THEN ? ELSE rating_count END,
 		metadata_source = ?, updated_at = ? WHERE id = ? AND metadata_locked = 0`,
 		meta.Title, meta.Title,
 		meta.Author, meta.Author,
@@ -245,6 +258,9 @@ func (s *Scanner) fetchBookMetadataAsync(lib model.Library, bookID, isbn, title 
 		meta.PublishDate, meta.PublishDate,
 		meta.PageCount, meta.PageCount,
 		coverPath, coverPath,
+		meta.ExternalID, meta.ExternalID,
+		meta.RatingAverage, meta.RatingAverage,
+		meta.RatingCount, meta.RatingCount,
 		meta.Source, db.Now(), bookID,
 	)
 }
@@ -261,6 +277,9 @@ func (s *Scanner) scanManga(lib model.Library) error {
 
 	for _, entry := range entries {
 		if !entry.IsDir() {
+			continue
+		}
+		if shouldSkipScannedDir(entry.Name()) {
 			continue
 		}
 
@@ -341,6 +360,9 @@ func (s *Scanner) scanManga(lib model.Library) error {
 		}
 
 		for _, ce := range chapterEntries {
+			if shouldSkipScannedDir(ce.Name()) {
+				continue
+			}
 			chapterPath := filepath.Join(seriesPath, ce.Name())
 			var sourceType string
 			var pageCount int
@@ -464,7 +486,13 @@ func (s *Scanner) scanPapers(lib model.Library) error {
 	var count int
 	seenPaths := make(map[string]struct{})
 	err := filepath.WalkDir(lib.Path, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != lib.Path && shouldSkipScannedDir(d.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
@@ -945,6 +973,34 @@ func listImageFiles(dir string) []string {
 	return images
 }
 
+func shouldSkipScannedDir(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch strings.ToLower(name) {
+	case "node_modules",
+		"vendor",
+		"dist",
+		"build",
+		"coverage",
+		"deriveddata",
+		".gomodcache",
+		".gocache",
+		".gradle",
+		".next",
+		".nuxt",
+		".vite",
+		".turbo":
+		return true
+	default:
+		return false
+	}
+}
+
 // extractDOI tries to find a DOI in the filename and the first 64KB of the PDF.
 func extractDOI(pdfPath string) string {
 	// Try filename first
@@ -966,11 +1022,11 @@ func extractDOI(pdfPath string) string {
 	return ""
 }
 
-// extractEpubMetadata reads the OPF metadata from an EPUB to get ISBN and author.
-func extractEpubMetadata(epubPath string) (isbn, author string) {
+// extractEpubMetadata reads the OPF metadata from an EPUB to get title, ISBN and author.
+func extractEpubMetadata(epubPath string) (title, isbn, author string) {
 	zr, err := zip.OpenReader(epubPath)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	defer zr.Close()
 
@@ -988,40 +1044,70 @@ func extractEpubMetadata(epubPath string) (isbn, author string) {
 		if err != nil {
 			continue
 		}
-		content := string(data)
-
-		// Extract ISBN from <dc:identifier> elements
-		if m := isbnRegex.FindString(content); m != "" {
-			isbn = strings.ReplaceAll(m, "-", "")
-			isbn = strings.ReplaceAll(isbn, " ", "")
-			// Keep only digits
-			clean := ""
-			for _, c := range isbn {
-				if c >= '0' && c <= '9' {
-					clean += string(c)
-				}
-			}
-			if len(clean) == 10 || len(clean) == 13 {
-				isbn = clean
-			} else {
-				isbn = ""
-			}
-		}
-
-		// Extract author from <dc:creator> element
-		creatorStart := strings.Index(content, "<dc:creator")
-		if creatorStart >= 0 {
-			tagEnd := strings.Index(content[creatorStart:], ">")
-			if tagEnd >= 0 {
-				closeTag := strings.Index(content[creatorStart+tagEnd:], "</dc:creator>")
-				if closeTag >= 0 {
-					author = content[creatorStart+tagEnd+1 : creatorStart+tagEnd+closeTag]
-					author = strings.TrimSpace(author)
-				}
-			}
-		}
+		title, isbn, author = parseEpubOPFMetadata(data)
 
 		break
 	}
-	return isbn, author
+	return title, isbn, author
+}
+
+func parseEpubOPFMetadata(data []byte) (title, isbn, author string) {
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		name := strings.ToLower(start.Name.Local)
+		if name != "title" && name != "creator" && name != "identifier" {
+			continue
+		}
+
+		var value string
+		if err := decoder.DecodeElement(&value, &start); err != nil {
+			continue
+		}
+		value = strings.Join(strings.Fields(value), " ")
+		switch name {
+		case "title":
+			if title == "" {
+				title = value
+			}
+		case "creator":
+			if author == "" {
+				author = value
+			}
+		case "identifier":
+			if isbn == "" {
+				isbn = cleanISBN(value)
+			}
+		}
+	}
+
+	if isbn == "" {
+		isbn = cleanISBN(string(data))
+	}
+	return title, isbn, author
+}
+
+func cleanISBN(value string) string {
+	m := isbnRegex.FindString(value)
+	if m == "" {
+		return ""
+	}
+	var clean strings.Builder
+	for _, c := range m {
+		if c >= '0' && c <= '9' {
+			clean.WriteRune(c)
+		}
+	}
+	out := clean.String()
+	if len(out) == 10 || len(out) == 13 {
+		return out
+	}
+	return ""
 }

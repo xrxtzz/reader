@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, authUrl, paperReadPath } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
 import type { Paper, PaperCitation } from '../api/client';
+import { ReaderIcon } from '../components/icons';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 
 export default function PaperDetail() {
@@ -74,12 +75,15 @@ export default function PaperDetail() {
         actions={
           <div className="inline-actions">
             <Link className="button button-primary" to={paperReadPath(paperId)}>
+              <ReaderIcon name="play" size={16} />
               阅读论文
             </Link>
             <a className="button button-secondary" href={fileUrl}>
+              <ReaderIcon name="download" size={16} />
               下载 PDF
             </a>
             <a className="button button-secondary" href={streamUrl} target="_blank" rel="noreferrer">
+              <ReaderIcon name="file" size={16} />
               打开原文件
             </a>
           </div>

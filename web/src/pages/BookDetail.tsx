@@ -4,6 +4,7 @@ import { api, authUrl, bookReadPath } from '../api/client';
 import type { Book, ReadingProgress } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
+import { ReaderIcon } from '../components/icons';
 import {
   hasSavedReadingState,
   isSupportedBookReaderFormat,
@@ -161,14 +162,17 @@ export default function BookDetail() {
           <div className="inline-actions">
             {supportsReader ? (
               <Link className="button button-primary" to={bookReadPath(bookId)}>
+                <ReaderIcon name="play" size={16} />
                 {actionLabel}
               </Link>
             ) : (
               <a className="button button-primary" href={streamUrl} target="_blank" rel="noreferrer">
+                <ReaderIcon name="file" size={16} />
                 打开原文件
               </a>
             )}
             <a className="button button-secondary" href={fileUrl}>
+              <ReaderIcon name="download" size={16} />
               下载文件
             </a>
           </div>
@@ -190,6 +194,7 @@ export default function BookDetail() {
             <dl className="detail-list">
               <div><dt>大小</dt><dd>{fileSize(book.file_size)}</dd></div>
               <div><dt>页数</dt><dd>{book.page_count || '未知'}</dd></div>
+              <div><dt>评分</dt><dd>{book.rating_average ? `${book.rating_average.toFixed(1)} / 10${book.rating_count ? ` · ${book.rating_count} 人` : ''}` : '未记录'}</dd></div>
               <div><dt>ISBN</dt><dd>{book.isbn || '未记录'}</dd></div>
               <div><dt>进度</dt><dd>{positionLabel || readingStateLabel(progress)}</dd></div>
               <div><dt>馆藏</dt><dd><Link to={`/libraries/${book.library_id}`}>打开馆藏</Link></dd></div>

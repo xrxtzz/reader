@@ -1,11 +1,81 @@
 import { useEffect, useRef, useState } from 'react';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
+import type { PDFDocumentProxy, RefProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
+
+export interface PdfOutlineItem {
+  id: string;
+  title: string;
+  page: number;
+  depth: number;
+}
+
+interface PdfOutlineNode {
+  title: string;
+  dest: string | unknown[] | null;
+  items?: PdfOutlineNode[];
+}
 
 function clampPage(page: number, pageCount?: number) {
   const safePage = Number.isFinite(page) ? Math.floor(page) : 1;
   const maxPage = pageCount && pageCount > 0 ? pageCount : Number.POSITIVE_INFINITY;
   return Math.min(Math.max(safePage, 1), maxPage);
+}
+
+function isPdfRef(value: unknown): value is RefProxy {
+  return (
+    typeof value === 'object'
+    && value !== null
+    && typeof (value as { num?: unknown }).num === 'number'
+    && typeof (value as { gen?: unknown }).gen === 'number'
+  );
+}
+
+async function resolveOutlinePage(documentProxy: PDFDocumentProxy, dest: PdfOutlineNode['dest']) {
+  const resolvedDest = typeof dest === 'string' ? await documentProxy.getDestination(dest) : dest;
+  if (!Array.isArray(resolvedDest) || resolvedDest.length === 0) {
+    return null;
+  }
+
+  const pageRef = resolvedDest[0];
+  if (typeof pageRef === 'number') {
+    return Math.max(1, Math.floor(pageRef) + 1);
+  }
+  if (!isPdfRef(pageRef)) {
+    return null;
+  }
+
+  const pageIndex = await documentProxy.getPageIndex(pageRef);
+  return pageIndex + 1;
+}
+
+async function flattenOutline(
+  documentProxy: PDFDocumentProxy,
+  nodes: PdfOutlineNode[],
+  depth = 0,
+  parentId = 'outline',
+): Promise<PdfOutlineItem[]> {
+  const items: PdfOutlineItem[] = [];
+
+  for (const [index, node] of nodes.entries()) {
+    const id = `${parentId}-${index}`;
+    const page = await resolveOutlinePage(documentProxy, node.dest).catch(() => null);
+    const title = node.title.trim();
+
+    if (title && page) {
+      items.push({
+        id,
+        title,
+        page,
+        depth: Math.min(depth, 3),
+      });
+    }
+
+    if (node.items?.length) {
+      items.push(...await flattenOutline(documentProxy, node.items, depth + 1, id));
+    }
+  }
+
+  return items;
 }
 
 export function PdfReaderSurface({
@@ -15,6 +85,7 @@ export function PdfReaderSurface({
   zoom,
   pageCountHint,
   onPageCountChange,
+  onOutlineChange,
 }: {
   title: string;
   src: string;
@@ -22,6 +93,7 @@ export function PdfReaderSurface({
   zoom: number;
   pageCountHint?: number;
   onPageCountChange?: (pageCount: number) => void;
+  onOutlineChange?: (outline: PdfOutlineItem[]) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -63,6 +135,7 @@ export function PdfReaderSurface({
 
     setLoading(true);
     setError('');
+    onOutlineChange?.([]);
 
     void import('pdfjs-dist').then((pdfjs) => {
       if (!active) {
@@ -83,6 +156,23 @@ export function PdfReaderSurface({
         setPageCount(loadedDocument.numPages);
         onPageCountChange?.(loadedDocument.numPages);
         setLoading(false);
+
+        void loadedDocument.getOutline().then(async (outline) => {
+          if (!active) {
+            return;
+          }
+
+          const outlineItems = outline?.length
+            ? await flattenOutline(loadedDocument, outline as PdfOutlineNode[])
+            : [];
+          if (active) {
+            onOutlineChange?.(outlineItems);
+          }
+        }).catch(() => {
+          if (active) {
+            onOutlineChange?.([]);
+          }
+        });
       });
     }).catch((err: unknown) => {
       if (!active) {
@@ -98,7 +188,7 @@ export function PdfReaderSurface({
       void task?.destroy();
       void nextDocument?.destroy();
     };
-  }, [onPageCountChange, src]);
+  }, [onOutlineChange, onPageCountChange, src]);
 
   useEffect(() => {
     let active = true;

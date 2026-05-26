@@ -151,6 +151,9 @@ interface MetadataState {
   source?: string
   locked: boolean
   external_ids?: Record<string, string>
+  rating_average?: number
+  rating_count?: number
+  rating_scale?: number
   last_refreshed_at?: Timestamp
 }
 ```
@@ -504,6 +507,8 @@ interface BookSummary extends ContentSummaryBase {
   format: string
   author?: string
   page_count?: number
+  rating_average?: number
+  rating_count?: number
   file_size: number
 }
 ```
@@ -554,6 +559,8 @@ interface BookCore {
   page_count?: number
   publish_date?: string
   language?: string
+  rating_average?: number
+  rating_count?: number
   added_at: Timestamp
   updated_at: Timestamp
 }

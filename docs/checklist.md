@@ -105,6 +105,7 @@
 | [x] | 扫描会为新内容写入基础 catalog 记录 | E2 | 三类内容都已落库 |
 | [x] | 扫描会为新内容写入基础搜索索引 | E2 | books / manga / papers 已接索引 |
 | [x] | 扫描会按已存 `file_path` 跳过重复插入 | E1 | 已实现；books / papers 还会在同 library 内按 `file_hash + file_size` 复用既有记录，避免 rename/move 后重复建条目 |
+| [x] | 扫描会跳过常见生成目录与依赖缓存 | E1 | 已跳过隐藏目录、`node_modules`、`.gomodcache`、`dist/build` 等，避免误把 repo / toolchain 缓存里的文本文件收进阅读库 |
 | [x] | 用户可以手动触发扫描 | E1 | 已实现 |
 | [x] | 手动扫描会生成 job 记录 | E1 | 已实现 |
 | [x] | 系统可以定期自动扫描 | E2 | 已实现 |
@@ -127,7 +128,7 @@
 | [x] | 论文扫描后可以按 `doi / title` 自动尝试补全元数据 | E2 | 已实现 |
 | [x] | 系统已接入书籍元数据 provider：Google Books | E1 | 已注册 |
 | [x] | 系统已接入书籍元数据 provider：Open Library | E1 | 已注册 |
-| [x] | 系统已接入书籍元数据 provider：Douban | E1 | 已注册 |
+| [x] | 系统已接入书籍元数据 provider：Douban | E1 | 已注册；支持 ISBN 抓取、噪声文件名降噪、搜索结果 JSON 选 subject、合集 EPUB 卷号范围聚合、subject 页解析、评分 / 人数 / 条目 ID 和封面 URL 抓取 |
 | [x] | 系统已接入漫画元数据 provider：Bangumi | E1 | 已注册 |
 | [x] | 系统已接入漫画元数据 provider：MangaDex | E1 | 已注册 |
 | [x] | 系统已接入论文元数据 provider：Crossref | E1 | 已注册 |
@@ -136,18 +137,18 @@
 | [x] | 用户可以手动刷新书籍元数据 | E1 | 已实现 |
 | [x] | 用户可以手动刷新漫画元数据 | E1 | 已实现 |
 | [x] | 用户可以手动刷新论文元数据 | E1 | 已实现 |
-| [x] | 系统会记录当前元数据来源 | E1 | `metadata_source` 已落库 |
+| [x] | 系统会记录当前元数据来源 | E1 | `metadata_source` 已落库，书籍还会记录 provider ref、评分和评分人数 |
 | [x] | 书籍和漫画 library 可以单独配置 metadata provider 顺序 | E3 | Workbench 已按 library 提供 Jellyfin-style metadata downloader 启停和优先级配置；paper library 也支持 metadata provider 顺序 |
 | [x] | 书籍和漫画 library 可以单独配置 image fetcher 顺序 | E3 | Workbench 已按 library 提供 image fetcher 启停和优先级配置，允许 metadata 和封面来自不同 provider |
-| [x] | 远端封面会下载到 managed thumbnail 路径而不只停留在 provider URL | E2 | metadata refresh 与扫描后的 auto-fetch 现在都会把书籍 / 漫画 cover 落到 `thumbnails/` 并写回 `cover_path` |
+| [x] | 远端封面会下载到 managed thumbnail 路径而不只停留在 provider URL | E2 | metadata refresh 与扫描后的 auto-fetch 现在都会把书籍 / 漫画 cover 落到 `thumbnails/` 并写回 `cover_path`；远端图片请求会带浏览器式 headers 以兼容 Douban 图片域 |
 | [x] | 用户可以锁定本地元数据覆盖 | E1 | 已有基础字段 |
 | [-] | 锁定状态会在自动抓取和手动刷新时被一致遵守 | E2 | 自动抓取已尊重锁定；手动 refresh job 化后也会在入队前和执行时校验，仍需补更多边界验证 |
-| [-] | 用户可以清楚看到元数据来源与当前状态 | E2 | detail 页面已展示 `metadata_source` 与最新 refresh 状态，Workbench 也新增 library 级 provider / image fetcher 配置，但完整历史和结构化失败表达仍不够 |
+| [-] | 用户可以清楚看到元数据来源与当前状态 | E2 | detail 页面已展示 `metadata_source`、最新 refresh 状态、message 和 error code，Workbench 也新增 library 级 provider / image fetcher 配置；完整历史和 provider 结果预览仍不够 |
 | [x] | 实例可以按配置启用/禁用具体 metadata provider | E2 | `metadata.providers` 现在会真实控制注册，未启用的 provider 不会被命中 |
 | [x] | 实例可以按配置调整多 provider 的优先级顺序 | E2 | 已按 `metadata.providers` 顺序注册并命中 cache |
 | [-] | provider 限流策略可以被实例配置 | E2 | 当前只对 Douban 暴露了 rate limit |
 | [-] | 用户可以查看元数据刷新历史和结果 | E2 | 通用 jobs 已能看到 `metadata_refresh` 的状态流转，detail 页面 admin 也能看到最新一条结果，但还没有完整历史视图和结果摘要 |
-| [-] | 用户可以感知 provider 失败或限流 | E2 | Workbench 和 detail 页面已能显示最新 job message，但限流仍不是结构化状态 |
+| [-] | 用户可以感知 provider 失败或限流 | E2 | provider 层已开始返回结构化错误码，Douban 可区分连接失败、拒绝访问和限流；Workbench 和 detail 页面能显示最新 job message / error code，但还缺 provider 健康汇总和用户可操作的降级建议 |
 
 ### 3.6 Background Work Visibility
 
@@ -193,7 +194,7 @@
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
 | [x] | 用户可以阅读 EPUB | E3 | Web EPUB reader 已切到独立 route，改为先拉取 archived EPUB 二进制再交给 `epub.js`；首屏 blank / reflow 触发错位、整章跳页以及错误翻页目标等核心问题已修正，当前支持目录跳转、主题/字体调节、serif/sans 字体选择、自动/手动分栏、共享 reader shell 下的键盘翻页基线和 CFI-based resume，并已有针对 `next()/prev()`、“reflow 跟最新 CFI” 以及 iframe 内 `keydown` 转发与 reader shell 回焦点的回归测试，剩余主要是交互打磨和跨浏览器持续验收 |
-| [x] | 用户可以阅读 PDF | E3 | 书籍与论文都已切到 dedicated PDF reader route，改为内容优先的 immersive reader chrome，支持 app-controlled pagination、drawer controls 和 page-based resume |
+| [x] | 用户可以阅读 PDF | E3 | 书籍与论文都已切到 dedicated PDF reader route，改为内容优先的 immersive reader chrome，支持 app-controlled pagination、drawer controls、page-based resume；论文 PDF 会在可用时读取 PDF outline 作为左侧目录导航 |
 | [x] | 用户可以阅读 TXT | E2 | 书籍 TXT 已补共享 reader route 和 scroll-ratio-based resume，并支持主题、字号、行高、栏宽和 serif/sans 字体选择 |
 | [x] | 用户可以阅读漫画章节 | E3 | Manga detail 已提供页面条带式阅读 |
 | [x] | 用户可以下载原始文件 | E1 | 后端已支持 |
@@ -251,9 +252,10 @@
 |---|---|---:|---|
 | [x] | 用户可以登录 Web 端 | E1 | 已实现 |
 | [x] | 用户可以从 Web 端进入内容库、搜索和工作台主路径 | E1 | 新基线已提供 |
-| [x] | Web 端拥有统一的 app shell | E5 | 已完成第一版 |
+| [x] | Web 端拥有统一的 app shell | E5 | 已完成第一版；当前视觉基线已统一到冷白工作台、深绿选中态和 lucide 功能图标 |
 | [x] | Web 端 shell 提供全局搜索入口 | E2 | 共享 top bar 已提供全局 query field，并跳转到 Search 页带入 query |
-| [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives |
+| [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives；`docs/web-design.md` 已记录生成式概念、token、图标、`ContentCover` 和 QA workflow |
+| [x] | 当前 Web 页面完成统一视觉翻新 | E3 | 登录、Dashboard、书架、搜索、详情页、Reader、Workbench 已按 `artifacts/design/reader-redesign-board.png` 落地，并用 Browser 截图写入 `artifacts/redesign-qa/` |
 | [-] | Web 端拥有统一的 loading / empty / error 表达 | E3 | 主要页面已统一，仍未覆盖所有未来页面 |
 
 ### 4.2 Home Experience
@@ -274,7 +276,7 @@
 | [x] | 管理员可以从已挂载目录中选择内容来源 | E2 | 已实现最小版本 |
 | [x] | 管理员可以查看 jobs | E3 | Workbench 已接入 |
 | [x] | 管理端可以查看挂载和来源健康状态 | E2 | Workbench 已展示详细 source status、可读性说明和错误信息 |
-| [-] | 管理页整体体验达到工作台级别 | E5 | 已有新 workbench 基线，但能力面仍偏薄 |
+| [-] | 管理页整体体验达到工作台级别 | E5 | Workbench 当前视觉已达到统一工作台基线，但批量导入、用户管理和更完整失败排查能力仍偏薄 |
 
 ### 4.4 Reading Journeys
 
@@ -285,7 +287,7 @@
 | [x] | Web 端具备漫画 detail + chapter preview surface | E2 | 已实现 |
 | [x] | Web 端 detail 页面会展示当前 metadata source | E1 | 书籍 / 漫画 / 论文 detail 已统一展示 |
 | [x] | 管理员可以在 detail 页面触发 metadata refresh | E2 | 三类 detail 已统一接入 refresh action |
-| [-] | 管理员可以在 detail 页面查看 metadata refresh 历史结果 | E2 | 当前只展示最新一条 refresh job/message，没有完整历史列表 |
+| [-] | 管理员可以在 detail 页面查看 metadata refresh 历史结果 | E2 | 当前只展示最新一条 refresh job/message/error code，没有完整历史列表 |
 | [x] | 书籍遵循 browse -> detail -> read | E5 | EPUB/PDF/TXT 书籍已统一到 detail -> shared reader route |
 | [x] | 论文遵循 browse -> detail -> read | E5 | 论文 detail 和 shared reader route 都已接通 |
 | [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 书籍与论文已经统一到 detail -> dedicated reader route，漫画 reader 和整体交互细节仍待继续收敛 |

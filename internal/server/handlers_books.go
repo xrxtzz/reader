@@ -28,7 +28,7 @@ func (s *Server) handleListBooks(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := (page - 1) * limit
 
-	query := "SELECT id, library_id, title, COALESCE(author,''), COALESCE(publisher,''), COALESCE(isbn,''), COALESCE(description,''), format, file_size, cover_path, COALESCE(page_count,0), COALESCE(publish_date,''), COALESCE(language,''), COALESCE(metadata_source,''), COALESCE(metadata_locked,0), added_at, updated_at FROM books"
+	query := "SELECT id, library_id, title, COALESCE(author,''), COALESCE(publisher,''), COALESCE(isbn,''), COALESCE(description,''), format, file_size, cover_path, COALESCE(page_count,0), COALESCE(publish_date,''), COALESCE(language,''), COALESCE(metadata_source,''), COALESCE(metadata_ref,''), COALESCE(rating_average,0), COALESCE(rating_count,0), COALESCE(metadata_locked,0), added_at, updated_at FROM books"
 	countQuery := "SELECT COUNT(*) FROM books"
 	args := []interface{}{}
 	countArgs := []interface{}{}
@@ -86,7 +86,8 @@ func (s *Server) handleListBooks(w http.ResponseWriter, r *http.Request) {
 		err := rows.Scan(
 			&b.ID, &b.LibraryID, &b.Title, &b.Author, &b.Publisher, &b.ISBN,
 			&b.Description, &b.Format, &b.FileSize, &coverPath, &b.PageCount,
-			&b.PublishDate, &b.Language, &b.MetadataSource, &b.MetadataLocked,
+			&b.PublishDate, &b.Language, &b.MetadataSource, &b.MetadataRef,
+			&b.RatingAverage, &b.RatingCount, &b.MetadataLocked,
 			&b.AddedAt, &b.UpdatedAt,
 		)
 		if err != nil {
@@ -119,12 +120,13 @@ func (s *Server) handleGetBook(w http.ResponseWriter, r *http.Request) {
 	var b model.Book
 	var coverPath sql.NullString
 	err := s.db.QueryRow(
-		"SELECT id, library_id, title, COALESCE(author,''), COALESCE(publisher,''), COALESCE(isbn,''), COALESCE(description,''), format, file_path, file_size, cover_path, COALESCE(page_count,0), COALESCE(publish_date,''), COALESCE(language,''), COALESCE(metadata_source,''), COALESCE(metadata_locked,0), added_at, updated_at FROM books WHERE id = ?",
+		"SELECT id, library_id, title, COALESCE(author,''), COALESCE(publisher,''), COALESCE(isbn,''), COALESCE(description,''), format, file_path, file_size, cover_path, COALESCE(page_count,0), COALESCE(publish_date,''), COALESCE(language,''), COALESCE(metadata_source,''), COALESCE(metadata_ref,''), COALESCE(rating_average,0), COALESCE(rating_count,0), COALESCE(metadata_locked,0), added_at, updated_at FROM books WHERE id = ?",
 		id,
 	).Scan(
 		&b.ID, &b.LibraryID, &b.Title, &b.Author, &b.Publisher, &b.ISBN,
 		&b.Description, &b.Format, &b.FilePath, &b.FileSize, &coverPath, &b.PageCount,
-		&b.PublishDate, &b.Language, &b.MetadataSource, &b.MetadataLocked,
+		&b.PublishDate, &b.Language, &b.MetadataSource, &b.MetadataRef,
+		&b.RatingAverage, &b.RatingCount, &b.MetadataLocked,
 		&b.AddedAt, &b.UpdatedAt,
 	)
 	if err != nil {

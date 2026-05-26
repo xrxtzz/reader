@@ -144,8 +144,8 @@ export default function MangaDetail() {
                   className={`chapter-button${selectedChapter?.id === chapter.id ? ' is-active' : ''}`}
                   onClick={() => void handleChapterSelect(chapter)}
                 >
-                  <span>{chapter.title || `Chapter ${chapter.chapter_number}`}</span>
-                  <span>{chapter.page_count} pages</span>
+                  <span>{chapter.title || `第 ${chapter.chapter_number} 章`}</span>
+                  <span>{chapter.page_count} 页</span>
                 </button>
               ))}
             </div>
@@ -161,7 +161,7 @@ export default function MangaDetail() {
         ) : (
           <div className="page-strip">
             {pages.map((page, index) => (
-              <img key={`${page}-${index}`} src={page} alt={`${selectedChapter?.title || 'Chapter'} page ${index + 1}`} className="page-image" />
+              <img key={`${page}-${index}`} src={page} alt={`${selectedChapter?.title || '章节'}第 ${index + 1} 页`} className="page-image" />
             ))}
           </div>
         )}

@@ -1,6 +1,7 @@
 import type { CSSProperties, PropsWithChildren, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ReaderIcon } from '../icons';
 import { installTouchSwipe } from './swipe';
 
 export type ReaderTheme = 'paper' | 'sepia' | 'night';
@@ -369,7 +370,9 @@ export function ReaderShell({
                   onClick={() => void navigation.onPrevious?.()}
                   disabled={!navigation.canPrevious}
                 >
-                  <span aria-hidden="true">‹</span>
+                  <span aria-hidden="true">
+                    <ReaderIcon name="chevron-left" size={22} />
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -379,7 +382,9 @@ export function ReaderShell({
                   onClick={() => void navigation.onNext?.()}
                   disabled={!navigation.canNext}
                 >
-                  <span aria-hidden="true">›</span>
+                  <span aria-hidden="true">
+                    <ReaderIcon name="chevron-right" size={22} />
+                  </span>
                 </button>
               </>
             ) : null}

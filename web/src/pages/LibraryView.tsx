@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Book, Library, MangaSeries, Paper } from '../api/client';
-import { EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
+import { ContentCover, EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
 import { useAuthStore } from '../store/auth';
 
 type LibraryItems =
@@ -132,7 +132,12 @@ export default function LibraryView() {
                 {items.books.map((book) => (
                   <Link key={book.id} className="book-card shelf-book-card" to={`/books/${book.id}`}>
                     <div className="cover-frame">
-                      {book.cover_url ? <img src={authUrl(book.cover_url)} alt={book.title} /> : <div className="cover-fallback">{book.format.toUpperCase()}</div>}
+                      <ContentCover
+                        src={book.cover_url ? authUrl(book.cover_url) : undefined}
+                        alt={book.title}
+                        label={book.format.toUpperCase()}
+                        kind="book"
+                      />
                     </div>
                     <div className="card-copy">
                       <span>{book.format.toUpperCase()} · {fileSize(book.file_size)}</span>
@@ -147,7 +152,12 @@ export default function LibraryView() {
                 {items.manga.map((series) => (
                   <Link key={series.id} className="book-card shelf-book-card" to={`/manga/${series.id}`}>
                     <div className="cover-frame">
-                      {series.cover_url ? <img src={authUrl(series.cover_url)} alt={series.title} /> : <div className="cover-fallback">漫画</div>}
+                      <ContentCover
+                        src={series.cover_url ? authUrl(series.cover_url) : undefined}
+                        alt={series.title}
+                        label="漫画"
+                        kind="manga"
+                      />
                     </div>
                     <div className="card-copy">
                       <span>{series.chapter_count} 章</span>
@@ -162,7 +172,12 @@ export default function LibraryView() {
                 {items.papers.map((paper) => (
                   <Link key={paper.id} className="book-card shelf-book-card" to={`/papers/${paper.id}`}>
                     <div className="cover-frame">
-                      {paper.cover_url ? <img src={authUrl(paper.cover_url)} alt={paper.title} /> : <div className="cover-fallback">论文</div>}
+                      <ContentCover
+                        src={paper.cover_url ? authUrl(paper.cover_url) : undefined}
+                        alt={paper.title}
+                        label="论文"
+                        kind="paper"
+                      />
                     </div>
                     <div className="card-copy">
                       <div className="context-pill-row">

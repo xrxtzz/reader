@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -213,6 +214,10 @@ func (s *Server) runJob(jobID string, running model.JobRuntimeDetails, success m
 		failed.Stage = model.JobStageFailed
 		failed.Message = err.Error()
 		failed.ErrorCode = failureCode
+		var coded interface{ Code() string }
+		if errors.As(err, &coded) && coded.Code() != "" {
+			failed.ErrorCode = coded.Code()
+		}
 		if updateErr := s.setJobState(jobID, model.JobStatusFailed, failed); updateErr != nil && s.log != nil {
 			s.log.Error("failed to persist failed job state", "job_id", jobID, "error", updateErr)
 		}

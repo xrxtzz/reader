@@ -1,13 +1,12 @@
 import type { FormEvent } from 'react';
 import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { ReaderIcon, type ReaderIconName } from './icons';
 import { useAuthStore } from '../store/auth';
-
-type NavIconName = 'dashboard' | 'collections' | 'search' | 'workbench';
 
 interface NavigationItem {
   to: string;
   label: string;
-  icon: NavIconName;
+  icon: ReaderIconName;
   adminOnly?: boolean;
 }
 
@@ -15,86 +14,23 @@ const navigation: Array<{ label: string; items: NavigationItem[] }> = [
   {
     label: '概览',
     items: [
-      { to: '/', label: '概览', icon: 'dashboard' },
+      { to: '/', label: '概览', icon: 'layout' },
     ],
   },
   {
     label: '我的',
     items: [
-      { to: '/collections', label: '书架', icon: 'collections' },
+      { to: '/collections', label: '书架', icon: 'library' },
       { to: '/search', label: '发现', icon: 'search' },
     ],
   },
   {
     label: '管理',
     items: [
-      { to: '/workbench', label: '工作台', icon: 'workbench', adminOnly: true },
+      { to: '/workbench', label: '工作台', icon: 'settings', adminOnly: true },
     ],
   },
 ];
-
-function ShellIcon({ name }: { name: NavIconName }) {
-  if (name === 'dashboard') {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="3.5" y="3.5" width="7.5" height="7.5" rx="1.5" />
-        <rect x="13" y="3.5" width="7.5" height="4.5" rx="1.5" />
-        <rect x="13" y="10" width="7.5" height="10.5" rx="1.5" />
-        <rect x="3.5" y="13" width="7.5" height="7.5" rx="1.5" />
-      </svg>
-    );
-  }
-  if (name === 'collections') {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M5 6.5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" />
-        <path d="M8.25 4.5v15" />
-      </svg>
-    );
-  }
-  if (name === 'search') {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="10.5" cy="10.5" r="5.5" />
-        <path d="m15 15 4 4" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 4.75 5.75 8v8L12 19.25 18.25 16V8z" />
-      <path d="M5.75 8 12 11.25 18.25 8" />
-      <path d="M12 11.25v8" />
-    </svg>
-  );
-}
-
-function ToolbarIcon({ name }: { name: 'bell' | 'help' | 'profile' }) {
-  if (name === 'bell') {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M6.75 16.25h10.5" />
-        <path d="M8.25 16.25V10a3.75 3.75 0 1 1 7.5 0v6.25" />
-        <path d="M10 18.5a2 2 0 0 0 4 0" />
-      </svg>
-    );
-  }
-  if (name === 'help') {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="8.25" />
-        <path d="M9.6 9.4a2.56 2.56 0 0 1 4.8 1.2c0 1.5-1.9 2-2.4 3.2" />
-        <circle cx="12" cy="16.85" r="0.8" fill="currentColor" stroke="none" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="8.3" r="3.2" />
-      <path d="M6.8 18.2a5.2 5.2 0 0 1 10.4 0" />
-    </svg>
-  );
-}
 
 export default function AppShell() {
   const location = useLocation();
@@ -147,7 +83,7 @@ export default function AppShell() {
                     className={({ isActive }) => `nav-link${isActive ? ' is-active' : ''}`}
                   >
                     <span className="nav-link-icon">
-                      <ShellIcon name={item.icon} />
+                      <ReaderIcon name={item.icon} />
                     </span>
                     <span className="nav-link-copy">{item.label}</span>
                   </NavLink>
@@ -161,7 +97,7 @@ export default function AppShell() {
           <div className="sidebar-footer-section">
             <p className="sidebar-footer-label">会话</p>
             <p className="sidebar-footer-copy">
-              {user?.username || 'unknown'} · {user?.role === 'admin' ? '管理员模式' : '阅读模式'}
+              {user?.username || '未知用户'} · {user?.role === 'admin' ? '管理员模式' : '阅读模式'}
             </p>
           </div>
           <div className="sidebar-meter">
@@ -190,10 +126,7 @@ export default function AppShell() {
               <form className="shell-search-form" onSubmit={handleSearchSubmit}>
                 <label className="shell-search-field">
                   <span className="shell-search-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24">
-                      <circle cx="10.5" cy="10.5" r="5.5" />
-                      <path d="m15 15 4 4" />
-                    </svg>
+                    <ReaderIcon name="search" size={16} />
                   </span>
                   <input
                     className="shell-search-input"
@@ -209,14 +142,14 @@ export default function AppShell() {
                 </button>
               </form>
               <div className="shell-toolbar-actions">
-                <button type="button" className="shell-icon-button" aria-label="Notifications">
-                  <ToolbarIcon name="bell" />
+                <button type="button" className="shell-icon-button" aria-label="通知">
+                  <ReaderIcon name="bell" size={17} />
                 </button>
-                <button type="button" className="shell-icon-button" aria-label="Help">
-                  <ToolbarIcon name="help" />
+                <button type="button" className="shell-icon-button" aria-label="帮助">
+                  <ReaderIcon name="help" size={17} />
                 </button>
-                <button type="button" className="shell-icon-button" aria-label="Profile">
-                  <ToolbarIcon name="profile" />
+                <button type="button" className="shell-icon-button" aria-label="账号">
+                  <ReaderIcon name="user" size={17} />
                 </button>
               </div>
             </header>

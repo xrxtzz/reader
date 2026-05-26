@@ -20,6 +20,9 @@ type Book struct {
 	PublishDate    string  `json:"publish_date,omitempty"`
 	Language       string  `json:"language,omitempty"`
 	MetadataSource string  `json:"metadata_source,omitempty"`
+	MetadataRef    string  `json:"metadata_ref,omitempty"`
+	RatingAverage  float64 `json:"rating_average,omitempty"`
+	RatingCount    int     `json:"rating_count,omitempty"`
 	MetadataLocked bool    `json:"metadata_locked"`
 	AddedAt        db.Time `json:"added_at"`
 	UpdatedAt      db.Time `json:"updated_at"`

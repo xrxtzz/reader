@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -21,7 +23,11 @@ type BookMetadata struct {
 	Language    string `json:"language,omitempty"`
 	PublishDate string `json:"publish_date,omitempty"`
 	PageCount   int    `json:"page_count,omitempty"`
-	Source      string `json:"source"`
+	ExternalID  string `json:"external_id,omitempty"`
+	RatingCount int    `json:"rating_count,omitempty"`
+	// RatingAverage uses the provider's native scale. Douban is 0-10.
+	RatingAverage float64 `json:"rating_average,omitempty"`
+	Source        string  `json:"source"`
 }
 
 // MangaMetadata is the result from a manga metadata provider.
@@ -127,8 +133,14 @@ func (s *Service) FetchBookMetadata(ctx context.Context, isbn, title string) (*B
 }
 
 func (s *Service) FetchBookMetadataWithOptions(ctx context.Context, isbn, title string, options FetchOptions) (*BookMetadata, error) {
+	collectionTitle := looksLikeBookCollectionTitle(title)
+	if collectionTitle {
+		isbn = ""
+	}
 	cacheKey := "book:" + isbn
-	if isbn == "" {
+	if collectionTitle {
+		cacheKey = "book:collection:v2:" + title
+	} else if isbn == "" {
 		cacheKey = "book:title:" + title
 	}
 
@@ -200,6 +212,8 @@ func (s *Service) FetchPaperMetadataWithOptions(ctx context.Context, doi, title 
 		}
 	}
 
+	failures := make([]*ProviderError, 0)
+	noMatches := make([]string, 0)
 	for _, p := range providers {
 		var meta *PaperMetadata
 		var err error
@@ -209,14 +223,19 @@ func (s *Service) FetchPaperMetadataWithOptions(ctx context.Context, doi, title 
 		if (err != nil || meta == nil) && title != "" {
 			meta, err = p.SearchByTitle(ctx, title)
 		}
-		if err != nil || meta == nil {
+		if err != nil {
+			failures = append(failures, normalizeProviderError(p.Name(), err))
+			continue
+		}
+		if meta == nil {
+			noMatches = append(noMatches, p.Name())
 			continue
 		}
 		meta.Source = p.Name()
 		s.setCache(cacheKey, p.Name(), meta)
 		return meta, nil
 	}
-	return nil, nil
+	return nil, NewLookupError("paper", failures, noMatches)
 }
 
 func (s *Service) fetchBookMetadataWithProviders(ctx context.Context, cacheKey, isbn, title string, providers []BookProvider) (*BookMetadata, error) {
@@ -227,16 +246,23 @@ func (s *Service) fetchBookMetadataWithProviders(ctx context.Context, cacheKey, 
 		}
 	}
 
+	failures := make([]*ProviderError, 0)
+	noMatches := make([]string, 0)
 	for _, p := range providers {
 		meta, err := fetchBookMetadataFromProvider(ctx, p, isbn, title)
-		if err != nil || meta == nil {
+		if err != nil {
+			failures = append(failures, normalizeProviderError(p.Name(), err))
+			continue
+		}
+		if meta == nil {
+			noMatches = append(noMatches, p.Name())
 			continue
 		}
 		meta.Source = p.Name()
 		s.setCache(cacheKey, p.Name(), meta)
 		return meta, nil
 	}
-	return nil, nil
+	return nil, NewLookupError("book", failures, noMatches)
 }
 
 func (s *Service) fetchBookCoverMetadata(ctx context.Context, cacheKey, isbn, title string, providers []BookProvider) (*BookMetadata, error) {
@@ -266,16 +292,23 @@ func (s *Service) fetchMangaMetadataWithProviders(ctx context.Context, cacheKey,
 		}
 	}
 
+	failures := make([]*ProviderError, 0)
+	noMatches := make([]string, 0)
 	for _, p := range providers {
 		meta, err := fetchMangaMetadataFromProvider(ctx, p, title, bangumiID, mangadexID)
-		if err != nil || meta == nil {
+		if err != nil {
+			failures = append(failures, normalizeProviderError(p.Name(), err))
+			continue
+		}
+		if meta == nil {
+			noMatches = append(noMatches, p.Name())
 			continue
 		}
 		meta.Source = p.Name()
 		s.setCache(cacheKey, p.Name(), meta)
 		return meta, nil
 	}
-	return nil, nil
+	return nil, NewLookupError("manga", failures, noMatches)
 }
 
 func (s *Service) fetchMangaCoverMetadata(ctx context.Context, cacheKey, title, bangumiID, mangadexID string, providers []MangaProvider) (*MangaMetadata, error) {
@@ -464,6 +497,26 @@ func fetchBookMetadataFromProvider(ctx context.Context, provider BookProvider, i
 		meta, err = provider.SearchByTitle(ctx, title)
 	}
 	return meta, err
+}
+
+var bookCollectionTitleRe = regexp.MustCompile(`(?i)(\d+)\s*[-~－至]\s*(\d+)`)
+
+func looksLikeBookCollectionTitle(title string) bool {
+	return bookCollectionTitleRe.MatchString(title)
+}
+
+func normalizeProviderError(provider string, err error) *ProviderError {
+	var providerErr *ProviderError
+	if err == nil {
+		return nil
+	}
+	if errors.As(err, &providerErr) {
+		if providerErr.Provider == "" {
+			providerErr.Provider = provider
+		}
+		return providerErr
+	}
+	return NewProviderError(provider, ErrorCodeProviderUnavailable, err.Error(), err)
 }
 
 func fetchMangaMetadataFromProvider(ctx context.Context, provider MangaProvider, title, bangumiID, mangadexID string) (*MangaMetadata, error) {

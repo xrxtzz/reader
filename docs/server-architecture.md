@@ -172,6 +172,7 @@ services:
 - upload 还只有 direct multipart + single-file baseline
 - staging 目前主要覆盖 `staging/uploads`，失败 upload 会转入 `quarantine/`
 - upload / manual import 已补 fingerprint conflict guard，books / papers scan 也会按 fingerprint 复用既有记录；manga series directory 也开始记录 fingerprint 并用于 duplicate / rename reconcile
+- scan 会跳过隐藏目录和常见生成 / 依赖缓存目录，避免自托管实例误选 repo 根目录时把 `node_modules`、`.gomodcache`、`dist/build` 等内容当成阅读材料发布
 - scan / `upload` / `manual_import` / `metadata_refresh` / `thumbnail` / `text_extract` 已统一进入 jobs，并补 coarse-grained stage / progress、source / target、quarantine path、failure code 和 retry baseline
 - processing v1 当前会在 scan 成功后自动补齐缺失或过期的 derived thumbnail / text 任务；缩略图会落到 `thumbnails/`，全文提取会落到 `derived/text/`
 - Workbench 已把 ingest jobs 与 processing jobs 分开展示，并提供 dedicated quarantine browser 与 retry 入口

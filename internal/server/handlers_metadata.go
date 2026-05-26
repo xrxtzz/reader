@@ -254,6 +254,9 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 		publish_date = CASE WHEN ? != '' THEN ? ELSE publish_date END,
 		page_count = CASE WHEN ? > 0 THEN ? ELSE page_count END,
 		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
+		metadata_ref = CASE WHEN ? != '' THEN ? ELSE metadata_ref END,
+		rating_average = CASE WHEN ? > 0 THEN ? ELSE rating_average END,
+		rating_count = CASE WHEN ? > 0 THEN ? ELSE rating_count END,
 		metadata_source = ?,
 		updated_at = ?
 		WHERE id = ?`,
@@ -266,6 +269,9 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 		meta.PublishDate, meta.PublishDate,
 		meta.PageCount, meta.PageCount,
 		coverPath, coverPath,
+		meta.ExternalID, meta.ExternalID,
+		meta.RatingAverage, meta.RatingAverage,
+		meta.RatingCount, meta.RatingCount,
 		meta.Source, db.Now(), id,
 	)
 	if err != nil {

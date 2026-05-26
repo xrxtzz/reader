@@ -16,6 +16,7 @@ import {
   parsePdfPosition,
   parseTxtPosition,
 } from '../components/readers/book-reader';
+import { ReaderIcon, type ReaderIconName } from '../components/icons';
 
 type DashboardContentType = 'book' | 'manga' | 'paper';
 type DashboardReadingState = 'reading' | 'finished' | 'unread';
@@ -202,7 +203,7 @@ function toBookItem(book: Book, progress: ReadingProgress | null): DashboardItem
     id: book.id,
     type: 'book',
     title: book.title,
-    subtitle: book.author || 'Unknown author',
+    subtitle: book.author || '作者未知',
     meta: book.publisher || '本地图书库',
     coverUrl: book.cover_url,
     detailHref: `/books/${book.id}`,
@@ -224,7 +225,7 @@ function toMangaItem(series: MangaSeries, progress: ReadingProgress | null): Das
     id: series.id,
     type: 'manga',
     title: series.title,
-    subtitle: series.author || series.artist || 'Unknown creators',
+    subtitle: series.author || series.artist || '作者未知',
     meta: series.status || `${series.chapter_count} 话`,
     coverUrl: series.cover_url,
     detailHref: `/manga/${series.id}`,
@@ -245,7 +246,7 @@ function toPaperItem(paper: Paper, progress: ReadingProgress | null): DashboardI
     id: paper.id,
     type: 'paper',
     title: paper.title,
-    subtitle: paper.authors?.map((author) => author.name).join(', ') || 'Unknown authors',
+    subtitle: paper.authors?.map((author) => author.name).join(', ') || '作者未知',
     meta: [paper.venue, paper.year].filter(Boolean).join(' · ') || '论文库',
     coverUrl: paper.cover_url,
     detailHref: `/papers/${paper.id}`,
@@ -290,46 +291,14 @@ function DashboardStatCard({
 }
 
 function DashboardStatIcon({ name }: { name: DashboardStatIconName }) {
-  if (name === 'library') {
-    return (
-      <svg viewBox="0 0 24 24">
-        <path d="M5.5 6.2a1.7 1.7 0 0 1 1.7-1.7h9.6a1.7 1.7 0 0 1 1.7 1.7v11.6a1.7 1.7 0 0 1-1.7 1.7H7.2a1.7 1.7 0 0 1-1.7-1.7z" />
-        <path d="M9 4.5v15" />
-      </svg>
-    );
-  }
-  if (name === 'reading') {
-    return (
-      <svg viewBox="0 0 24 24">
-        <circle cx="12" cy="7.8" r="2.9" />
-        <path d="M6.8 18.7a5.2 5.2 0 0 1 10.4 0" />
-      </svg>
-    );
-  }
-  if (name === 'finished') {
-    return (
-      <svg viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="8.2" />
-        <path d="m8.5 12.1 2.3 2.3 4.8-5" />
-      </svg>
-    );
-  }
-  if (name === 'recent') {
-    return (
-      <svg viewBox="0 0 24 24">
-        <path d="M7 7.2h10" />
-        <path d="M7 12h10" />
-        <path d="M7 16.8h6.5" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 24 24">
-      <path d="M7 7.2h10" />
-      <path d="M7 12h10" />
-      <path d="M7 16.8h6.5" />
-    </svg>
-  );
+  const iconMap: Record<DashboardStatIconName, ReaderIconName> = {
+    library: 'library',
+    reading: 'book',
+    finished: 'check',
+    recent: 'clock',
+  };
+
+  return <ReaderIcon name={iconMap[name]} size={18} />;
 }
 
 function DashboardSectionTitle({
@@ -414,7 +383,7 @@ export default function Dashboard() {
         if (!active) {
           return;
         }
-        setError(err instanceof Error ? err.message : 'Failed to load dashboard');
+        setError(err instanceof Error ? err.message : '读取概览失败');
       } finally {
         if (active) {
           setLoading(false);
@@ -432,9 +401,9 @@ export default function Dashboard() {
   const chartMax = Math.max(...snapshot.timeline, 1);
   const distribution = useMemo(
     () => [
-      { label: '书籍', value: snapshot.totals.book, color: '#71876f' },
-      { label: '漫画', value: snapshot.totals.manga, color: '#c5b59d' },
-      { label: '论文', value: snapshot.totals.paper, color: '#e1d6c7' },
+      { label: '书籍', value: snapshot.totals.book, color: '#1f6b49' },
+      { label: '漫画', value: snapshot.totals.manga, color: '#315c9a' },
+      { label: '论文', value: snapshot.totals.paper, color: '#d89230' },
     ],
     [snapshot.totals.book, snapshot.totals.manga, snapshot.totals.paper],
   );

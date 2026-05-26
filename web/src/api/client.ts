@@ -310,6 +310,9 @@ export interface Book {
   page_count?: number;
   added_at: string;
   metadata_source?: string;
+  metadata_ref?: string;
+  rating_average?: number;
+  rating_count?: number;
 }
 
 export interface MangaSeries {

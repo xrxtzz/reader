@@ -177,13 +177,13 @@ describe('Workbench', () => {
 
     render(<Workbench />);
 
-    expect(await screen.findByText('Mounted, recognized as a directory, and readable by the server runtime.')).toBeInTheDocument();
-    expect(screen.getByText('The path exists, but it is not a directory and cannot host a library.')).toBeInTheDocument();
+    expect(await screen.findByText('已挂载、是目录，且服务端可读取。')).toBeInTheDocument();
+    expect(screen.getByText('路径存在，但不是目录，不能承载馆藏。')).toBeInTheDocument();
     expect(screen.getByText('path is not a directory')).toBeInTheDocument();
 
-    expect(screen.getByRole('heading', { name: 'metadata refresh' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '元数据刷新' })).toBeInTheDocument();
     expect(screen.getByText('Crossref request failed')).toBeInTheDocument();
-    expect(screen.getByText('applying metadata · 80% · error metadata_refresh_failed')).toBeInTheDocument();
+    expect(screen.getByText('写入元数据 · 80% · 错误 metadata_refresh_failed')).toBeInTheDocument();
   });
 
   it('prevents submit when the selected path conflicts with another library', async () => {
@@ -218,11 +218,11 @@ describe('Workbench', () => {
     render(<Workbench />);
 
     expect(await screen.findByDisplayValue('/media/books')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Library name'), { target: { value: 'Duplicate' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create library' }));
+    fireEvent.change(screen.getByLabelText('馆藏名称'), { target: { value: 'Duplicate' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建馆藏' }));
 
     expect(createLibrary).not.toHaveBeenCalled();
-    expect(await screen.findByText('Selected path /media/books conflicts with existing library "Books" (/media/books).')).toBeInTheDocument();
+    expect(await screen.findByText('所选路径 /media/books 与已有馆藏「Books」（/media/books）冲突。')).toBeInTheDocument();
   });
 
   it('lets admins edit an existing library and calls updateLibrary', async () => {
@@ -282,14 +282,14 @@ describe('Workbench', () => {
     const heading = await screen.findByRole('heading', { name: 'Books' });
     const row = heading.closest('.workbench-library-card');
     expect(row).not.toBeNull();
-    fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Edit' }));
+    fireEvent.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }));
 
-    const nameInput = await screen.findByLabelText('Library name');
+    const nameInput = await screen.findByLabelText('馆藏名称');
     fireEvent.change(nameInput, { target: { value: 'Books Revised' } });
-    fireEvent.change(screen.getByLabelText('Scan mode'), { target: { value: 'auto' } });
-    fireEvent.click(screen.getByLabelText('Library path is writable for server-side file operations.'));
-    fireEvent.change(screen.getByLabelText('Import policy'), { target: { value: 'copy' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.change(screen.getByLabelText('扫描模式'), { target: { value: 'auto' } });
+    fireEvent.click(screen.getByLabelText('允许服务端写入此馆藏路径。'));
+    fireEvent.change(screen.getByLabelText('导入策略'), { target: { value: 'copy' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
 
     await waitFor(() =>
       expect(updateLibrary).toHaveBeenCalledWith('library-1', {
@@ -303,7 +303,7 @@ describe('Workbench', () => {
         image_provider_order: ['google_books', 'open_library'],
       }),
     );
-    expect(await screen.findByRole('button', { name: 'Create library' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '创建馆藏' })).toBeInTheDocument();
   });
 
   it('surfaces useful conflict details when updateLibrary returns a server-side 409', async () => {
@@ -359,12 +359,12 @@ describe('Workbench', () => {
     const heading = await screen.findByRole('heading', { name: 'Books' });
     const row = heading.closest('.workbench-library-card');
     expect(row).not.toBeNull();
-    fireEvent.click(within(row as HTMLElement).getByRole('button', { name: 'Edit' }));
+    fireEvent.click(within(row as HTMLElement).getByRole('button', { name: '编辑' }));
 
-    fireEvent.change(await screen.findByLabelText('Library name'), { target: { value: 'Books Revised' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    fireEvent.change(await screen.findByLabelText('馆藏名称'), { target: { value: 'Books Revised' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
 
-    expect(await screen.findByText('Selected path /media/books conflicts with existing library "Papers" (/media/papers).')).toBeInTheDocument();
+    expect(await screen.findByText('所选路径 /media/books 与已有馆藏「Papers」（/media/papers）冲突。')).toBeInTheDocument();
   });
 
   it('queues manual imports for supported files in the current mounted path', async () => {
@@ -404,7 +404,7 @@ describe('Workbench', () => {
 
     render(<Workbench />);
 
-    const importButton = await screen.findByRole('button', { name: 'Import guard.epub' });
+    const importButton = await screen.findByRole('button', { name: '导入 guard.epub' });
     fireEvent.click(importButton);
 
     await waitFor(() =>
@@ -412,7 +412,7 @@ describe('Workbench', () => {
         source_path: '/media/books/guard.epub',
       }),
     );
-    expect(await screen.findByText('Queued import for guard.epub (job-import-1).')).toBeInTheDocument();
+    expect(await screen.findByText('已提交导入：guard.epub（job-import-1）。')).toBeInTheDocument();
   });
 
   it('queues uploads for writable non-reference libraries', async () => {
@@ -441,13 +441,13 @@ describe('Workbench', () => {
     render(<Workbench />);
 
     const file = new File(['epub-data'], 'guard.epub', { type: 'application/epub+zip' });
-    fireEvent.change(await screen.findByLabelText('Upload file'), {
+    fireEvent.change(await screen.findByLabelText('上传文件'), {
       target: { files: [file] },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Upload file' }));
+    fireEvent.click(screen.getByRole('button', { name: '上传文件' }));
 
     await waitFor(() => expect(uploadLibrary).toHaveBeenCalledWith('library-1', file));
-    expect(await screen.findByText('Queued upload for guard.epub (job-upload-1).')).toBeInTheDocument();
+    expect(await screen.findByText('已提交上传：guard.epub（job-upload-1）。')).toBeInTheDocument();
   });
 
   it('submits Jellyfin-style metadata downloader preferences with library create requests', async () => {
@@ -468,15 +468,15 @@ describe('Workbench', () => {
 
     render(<Workbench />);
 
-    fireEvent.change(await screen.findByLabelText('Library name'), { target: { value: 'Books' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /Auto-fetch metadata after scans and imports/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Configure providers' }));
+    fireEvent.change(await screen.findByLabelText('馆藏名称'), { target: { value: 'Books' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: '扫描和导入后自动抓取元数据。' }));
+    fireEvent.click(screen.getByRole('button', { name: '配置来源' }));
 
     const metadataEditor = screen.getByText('Metadata downloaders').closest('.provider-editor');
     expect(metadataEditor).not.toBeNull();
     fireEvent.click(within(metadataEditor as HTMLElement).getByRole('checkbox', { name: 'Google Books' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create library' }));
+    fireEvent.click(screen.getByRole('button', { name: '创建馆藏' }));
 
     await waitFor(() =>
       expect(createLibrary).toHaveBeenCalledWith({
@@ -523,10 +523,10 @@ describe('Workbench', () => {
 
     render(<Workbench />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    fireEvent.click(await screen.findByRole('button', { name: '重试' }));
 
     await waitFor(() => expect(retryJob).toHaveBeenCalledWith('job-1'));
-    expect(await screen.findByText('Queued retry for upload (job-2).')).toBeInTheDocument();
+    expect(await screen.findByText('已提交重试：upload（job-2）。')).toBeInTheDocument();
   });
 
   it('renders dedicated quarantine entries with filesystem state', async () => {
@@ -557,8 +557,8 @@ describe('Workbench', () => {
     render(<Workbench />);
 
     expect(await screen.findByRole('heading', { name: 'retry.epub' })).toBeInTheDocument();
-    expect(screen.getByText('Quarantine /data/quarantine/library-1/job-1/retry.epub')).toBeInTheDocument();
-    expect(screen.getByText('library Books · manual import · attempt 1 · error import_scan_failed')).toBeInTheDocument();
-    expect(screen.getByText('file · 128 B')).toBeInTheDocument();
+    expect(screen.getByText('隔离 /data/quarantine/library-1/job-1/retry.epub')).toBeInTheDocument();
+    expect(screen.getByText('馆藏 Books · 手动导入 · 第 1 次 · 错误 import_scan_failed')).toBeInTheDocument();
+    expect(screen.getByText('文件 · 128 B')).toBeInTheDocument();
   });
 });

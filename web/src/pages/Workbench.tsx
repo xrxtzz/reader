@@ -21,6 +21,25 @@ import { useAuthStore } from '../store/auth';
 
 const importPolicies: ImportPolicy[] = ['reference', 'copy', 'move', 'hardlink'];
 const scanModes: ScanMode[] = ['auto', 'manual'];
+const libraryTypeLabels: Record<Library['type'], string> = {
+  book: '书籍',
+  manga: '漫画',
+  paper: '论文',
+};
+const scanModeLabels: Record<ScanMode, string> = {
+  auto: '自动扫描',
+  manual: '手动扫描',
+};
+const importPolicyLabels: Record<ImportPolicy, string> = {
+  reference: '引用',
+  copy: '复制',
+  move: '移动',
+  hardlink: '硬链接',
+};
+const userRoleLabels: Record<User['role'], string> = {
+  admin: '管理员',
+  user: '读者',
+};
 const defaultForm = {
   name: '',
   type: 'book' as Library['type'],
@@ -95,7 +114,7 @@ function metadataDefaultsForType(catalog: MetadataProviderCatalog | null, type: 
 
 function providerSelectionSummary(available: MetadataProviderOption[] | undefined, selected: string[]) {
   if (selected.length === 0) {
-    return 'Disabled';
+    return '已关闭';
   }
   const labelByName = new Map((available || []).map((provider) => [provider.name, provider.label]));
   return selected.map((name) => labelByName.get(name) || name).join(' -> ');
@@ -218,7 +237,7 @@ export default function Workbench() {
         setDirectoryListing(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load workbench');
+      setError(err instanceof Error ? err.message : '读取工作台失败');
     }
   }
 
@@ -252,7 +271,7 @@ export default function Workbench() {
       const listing = await api.getLibraryDirectories(path);
       setDirectoryListing(listing);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to list directories');
+      setError(err instanceof Error ? err.message : '读取目录失败');
     }
   }
 
@@ -267,7 +286,7 @@ export default function Workbench() {
   async function handleSubmitLibrary(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedPath) {
-      setFormError('Select a mounted directory first');
+      setFormError('请先选择一个已挂载目录');
       return;
     }
     if (pathConflict) {
@@ -308,7 +327,7 @@ export default function Workbench() {
       setForm({ ...defaultForm, ...metadataDefaultsForType(metadataCatalog, defaultForm.type) });
       await loadData();
     } catch (err) {
-      setFormError(handleMutationError(err, editingLibrary ? 'Failed to update library' : 'Failed to create library'));
+      setFormError(handleMutationError(err, editingLibrary ? '更新馆藏失败' : '创建馆藏失败'));
     } finally {
       setSubmitting(false);
     }
@@ -338,7 +357,7 @@ export default function Workbench() {
       const listing = await api.getLibraryDirectories(library.path);
       setDirectoryListing(listing);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to list directories');
+      setError(err instanceof Error ? err.message : '读取目录失败');
     }
   }
 
@@ -350,7 +369,7 @@ export default function Workbench() {
   }
 
   async function handleDeleteLibrary(library: Library) {
-    if (!window.confirm(`Delete library "${library.name}"?`)) {
+    if (!window.confirm(`删除馆藏「${library.name}」？`)) {
       return;
     }
 
@@ -358,7 +377,7 @@ export default function Workbench() {
       await api.deleteLibrary(library.id);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete library');
+      setError(err instanceof Error ? err.message : '删除馆藏失败');
     }
   }
 
@@ -367,7 +386,7 @@ export default function Workbench() {
       await api.scanLibrary(library.id);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start scan');
+      setError(err instanceof Error ? err.message : '启动扫描失败');
     }
   }
 
@@ -379,10 +398,10 @@ export default function Workbench() {
       const ack = await api.importLibrary(library.id, {
         source_path: sourcePath,
       });
-      setImportMessage(`Queued import for ${sourcePath.split('/').pop() || sourcePath} (${ack.job_id || 'job pending'}).`);
+      setImportMessage(`已提交导入：${sourcePath.split('/').pop() || sourcePath}（${ack.job_id || '等待任务'}）。`);
       await loadData();
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : 'Failed to queue import');
+      setImportError(err instanceof Error ? err.message : '提交导入失败');
     } finally {
       setImportingPath('');
     }
@@ -391,15 +410,15 @@ export default function Workbench() {
   async function handleUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedUploadLibrary) {
-      setUploadError('Select a writable library with copy, move, or hardlink import policy first');
+      setUploadError('请先选择使用复制、移动或硬链接策略的可写馆藏');
       return;
     }
     if (!selectedUploadFile) {
-      setUploadError('Pick a file to upload');
+      setUploadError('请选择要上传的文件');
       return;
     }
     if (!isSupportedImportCandidate(selectedUploadLibrary.type, selectedUploadFile.name, false)) {
-      setUploadError('Selected file does not match the target library type');
+      setUploadError('所选文件不符合目标馆藏类型');
       return;
     }
 
@@ -408,12 +427,12 @@ export default function Workbench() {
     setUploadMessage('');
     try {
       const ack = await api.uploadLibrary(selectedUploadLibrary.id, selectedUploadFile);
-      setUploadMessage(`Queued upload for ${selectedUploadFile.name} (${ack.job_id || ack.upload_id}).`);
+      setUploadMessage(`已提交上传：${selectedUploadFile.name}（${ack.job_id || ack.upload_id}）。`);
       setSelectedUploadFile(null);
       setUploadInputKey((current) => current + 1);
       await loadData();
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Failed to upload file');
+      setUploadError(err instanceof Error ? err.message : '上传文件失败');
     } finally {
       setUploading(false);
     }
@@ -425,10 +444,10 @@ export default function Workbench() {
     setError('');
     try {
       const ack = await api.retryJob(jobId);
-      setJobMessage(`Queued retry for ${jobType} (${ack.job_id || 'job pending'}).`);
+      setJobMessage(`已提交重试：${jobType}（${ack.job_id || '等待任务'}）。`);
       await loadData();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to retry job');
+      setError(err instanceof Error ? err.message : '重试任务失败');
     } finally {
       setRetryingJobId('');
     }
@@ -437,7 +456,7 @@ export default function Workbench() {
   if (user?.role !== 'admin') {
     return (
       <div className="page-stack">
-        <EmptyState title="Admin only" description="Workbench is reserved for administrators because it surfaces mounted paths, jobs, and runtime controls." />
+        <EmptyState title="仅管理员可用" description="工作台包含挂载路径、任务和运行时控制。" />
       </div>
     );
   }
@@ -469,21 +488,21 @@ export default function Workbench() {
   return (
     <div className="page-stack workbench-shell">
       <PageHeader
-        title="Workbench"
-        description="Keep mounts, library configuration, ingest flow, and background work readable in one place instead of scattering them across admin dead ends."
+        title="工作台"
+        description="集中管理挂载源、馆藏配置、导入任务和运行状态。"
       />
 
       <div className="metrics-grid workbench-stats-grid">
-        <div className="stat-card"><p className="stat-label">Mounted roots</p><p className="stat-value">{sources.length}</p><p className="stat-meta">Container-visible roots configured at runtime</p></div>
-        <div className="stat-card"><p className="stat-label">Libraries</p><p className="stat-value">{libraries.length}</p><p className="stat-meta">Registered content libraries</p></div>
-        <div className="stat-card"><p className="stat-label">Jobs</p><p className="stat-value">{jobs.length}</p><p className="stat-meta">Tracked background tasks</p></div>
-        <div className="stat-card"><p className="stat-label">Processing</p><p className="stat-value">{processingJobs.length}</p><p className="stat-meta">Derived thumbnail and text jobs recorded in runtime</p></div>
-        <div className="stat-card"><p className="stat-label">Quarantine</p><p className="stat-value">{activeQuarantineCount}</p><p className="stat-meta">Entries still present under the runtime quarantine root</p></div>
-        <div className="stat-card"><p className="stat-label">Users</p><p className="stat-value">{users.length}</p><p className="stat-meta">Accounts on this instance</p></div>
+        <div className="stat-card"><p className="stat-label">挂载源</p><p className="stat-value">{sources.length}</p><p className="stat-meta">运行时允许访问的媒体根</p></div>
+        <div className="stat-card"><p className="stat-label">馆藏</p><p className="stat-value">{libraries.length}</p><p className="stat-meta">已注册内容库</p></div>
+        <div className="stat-card"><p className="stat-label">任务</p><p className="stat-value">{jobs.length}</p><p className="stat-meta">后台任务记录</p></div>
+        <div className="stat-card"><p className="stat-label">处理</p><p className="stat-value">{processingJobs.length}</p><p className="stat-meta">缩略图与全文提取</p></div>
+        <div className="stat-card"><p className="stat-label">隔离区</p><p className="stat-value">{activeQuarantineCount}</p><p className="stat-meta">待检查输入</p></div>
+        <div className="stat-card"><p className="stat-label">用户</p><p className="stat-value">{users.length}</p><p className="stat-meta">当前实例账号</p></div>
       </div>
 
       <div className="workbench-primary-grid">
-        <Panel title="Mounted sources" subtitle="The app only accepts library paths that live under configured media roots.">
+        <Panel title="挂载源" subtitle="馆藏路径必须位于允许的媒体根目录下。">
           <LibrarySourceList
             sources={sources}
             selectedRoot={selectedRoot}
@@ -499,7 +518,7 @@ export default function Workbench() {
               disabled={!canGoUp || !parentDirectory}
               onClick={() => parentDirectory ? void selectDirectory(parentDirectory, selectedRoot) : undefined}
             >
-              Up one level
+              上一级
             </button>
             <button
               type="button"
@@ -507,18 +526,18 @@ export default function Workbench() {
               disabled={!directoryListing}
               onClick={() => directoryListing ? setSelectedPath(directoryListing.path) : undefined}
             >
-              Use current directory
+              使用当前目录
             </button>
           </div>
 
           <div className="directory-browser">
             <div className="directory-current">
-              <span>Current</span>
-              <strong>{directoryListing?.path || 'Select a mounted root'}</strong>
+              <span>当前目录</span>
+              <strong>{directoryListing?.path || '选择挂载源'}</strong>
             </div>
             {directoryListing?.directories.length ? (
               <div className="directory-browser-section">
-                <p className="eyebrow">Directories</p>
+                <p className="eyebrow">目录</p>
                 <div className="stack-list">
                   {directoryListing.directories.map((directory) => (
                     <button
@@ -531,18 +550,18 @@ export default function Workbench() {
                         <h3>{directory.name}</h3>
                         <p>{directory.path}</p>
                       </div>
-                      {selectedPath === directory.path ? <StatusBadge tone="info">selected</StatusBadge> : null}
+                      {selectedPath === directory.path ? <StatusBadge tone="info">已选择</StatusBadge> : null}
                     </button>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="mini-empty">No child directories at this level.</div>
+              <div className="mini-empty">当前层级没有子目录。</div>
             )}
 
             {directoryListing?.files.length ? (
               <div className="directory-browser-section">
-                <p className="eyebrow">Files</p>
+                <p className="eyebrow">文件</p>
                 <div className="stack-list">
                   {directoryListing.files.map((file) => (
                     <div key={file.path} className="list-row">
@@ -562,28 +581,28 @@ export default function Workbench() {
         </Panel>
 
         <Panel
-          title={editingLibrary ? 'Edit library' : 'Register library'}
+          title={editingLibrary ? '编辑馆藏' : '注册馆藏'}
           subtitle={
             editingLibrary
-              ? 'Update basic library config. Pick another mounted directory if you need to move the source path.'
-              : 'Create a library from the currently selected mounted directory.'
+              ? '更新馆藏基础配置。'
+              : '从当前选择的目录创建馆藏。'
           }
-          action={editingLibrary ? <button type="button" className="button button-secondary button-compact" onClick={handleCancelEdit}>Cancel edit</button> : null}
+          action={editingLibrary ? <button type="button" className="button button-secondary button-compact" onClick={handleCancelEdit}>取消编辑</button> : null}
         >
           <form className="form-grid" onSubmit={handleSubmitLibrary}>
             <label className="field">
-              <span className="field-label">Library name</span>
+              <span className="field-label">馆藏名称</span>
               <input
                 className="text-input"
                 value={form.name}
                 onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-                placeholder="Books / Manga / Papers"
+                placeholder="书籍 / 漫画 / 论文"
                 required
               />
             </label>
 
             <label className="field">
-              <span className="field-label">Content type</span>
+              <span className="field-label">内容类型</span>
               <select
                 className="select-input"
                 value={form.type}
@@ -597,40 +616,40 @@ export default function Workbench() {
                   }));
                 }}
               >
-                <option value="book">Books</option>
-                <option value="manga">Manga</option>
-                <option value="paper">Papers</option>
+                <option value="book">书籍</option>
+                <option value="manga">漫画</option>
+                <option value="paper">论文</option>
               </select>
             </label>
 
             <label className="field field-full">
-              <span className="field-label">Selected path</span>
+              <span className="field-label">目录路径</span>
               <input className="text-input" value={selectedPath} readOnly />
             </label>
             {pathConflictMessage ? <p className="form-error">{pathConflictMessage}</p> : null}
 
             <label className="field">
-              <span className="field-label">Scan mode</span>
+              <span className="field-label">扫描模式</span>
               <select
                 className="select-input"
                 value={form.scanMode}
                 onChange={(event) => setForm((current) => ({ ...current, scanMode: event.target.value as ScanMode }))}
               >
                 {scanModes.map((mode) => (
-                  <option key={mode} value={mode}>{mode}</option>
+                  <option key={mode} value={mode}>{scanModeLabels[mode]}</option>
                 ))}
               </select>
             </label>
 
             <label className="field">
-              <span className="field-label">Import policy</span>
+              <span className="field-label">导入策略</span>
               <select
                 className="select-input"
                 value={form.importPolicy}
                 onChange={(event) => setForm((current) => ({ ...current, importPolicy: event.target.value as ImportPolicy }))}
               >
                 {importPolicies.map((policy) => (
-                  <option key={policy} value={policy}>{policy}</option>
+                  <option key={policy} value={policy}>{importPolicyLabels[policy]}</option>
                 ))}
               </select>
             </label>
@@ -641,7 +660,7 @@ export default function Workbench() {
                 checked={form.writable}
                 onChange={(event) => setForm((current) => ({ ...current, writable: event.target.checked }))}
               />
-              <span>Library path is writable for server-side file operations.</span>
+              <span>允许服务端写入此馆藏路径。</span>
             </label>
 
             <label className="checkbox-row field-full">
@@ -650,28 +669,28 @@ export default function Workbench() {
                 checked={form.metadataAutoFetch}
                 onChange={(event) => setForm((current) => ({ ...current, metadataAutoFetch: event.target.checked }))}
               />
-              <span>Auto-fetch metadata after scans and imports. Manual refresh stays available even when this is off.</span>
+              <span>扫描和导入后自动抓取元数据。</span>
             </label>
 
             <div className="field field-full provider-summary-card">
               <div className="provider-summary-copy">
-                <span className="field-label">Provider priority</span>
+                <span className="field-label">默认 source</span>
                 <p className="provider-summary-title">Metadata {selectedMetadataSummary}</p>
-                <p className="provider-summary-line">Covers {selectedImageSummary}</p>
+                <p className="provider-summary-line">Images {selectedImageSummary}</p>
               </div>
               <button
                 type="button"
                 className="button button-secondary button-compact"
                 onClick={() => setProviderConfigOpen((current) => !current)}
               >
-                {providerConfigOpen ? 'Hide provider priorities' : 'Configure providers'}
+                {providerConfigOpen ? '收起配置' : '配置来源'}
               </button>
             </div>
             {providerConfigOpen ? (
               <div className="field field-full provider-config-grid">
                 <ProviderOrderEditor
                   title="Metadata downloaders"
-                  subtitle="Jellyfin-style priority order. The first enabled provider that resolves a match wins the metadata fields."
+                  subtitle="第一项作为默认 source，后续作为 fallback。"
                   available={currentProviderCatalog?.metadata_downloaders || []}
                   selected={form.metadataProviderOrder}
                   onToggle={(providerName, enabled) => {
@@ -691,12 +710,12 @@ export default function Workbench() {
                       };
                     });
                   }}
-                  emptyMessage="No metadata downloaders are available for this library type on the current instance."
+                  emptyMessage="当前实例没有可用的 metadata downloader。"
                 />
 
                 <ProviderOrderEditor
                   title="Image fetchers"
-                  subtitle="Cover art is fetched separately so you can keep metadata from one source and thumbnails from another."
+                  subtitle="第一项作为默认封面 source。"
                   available={currentProviderCatalog?.image_fetchers || []}
                   selected={form.imageProviderOrder}
                   onToggle={(providerName, enabled) => {
@@ -716,13 +735,13 @@ export default function Workbench() {
                       };
                     });
                   }}
-                  emptyMessage="This library type does not currently expose remote image fetchers."
+                  emptyMessage="当前类型没有远端封面来源。"
                 />
               </div>
             ) : null}
 
             <button type="submit" className="button button-primary" disabled={submitting || !!pathConflict}>
-              {submitting ? (editingLibrary ? 'Saving…' : 'Creating…') : (editingLibrary ? 'Save changes' : 'Create library')}
+              {submitting ? (editingLibrary ? '保存中…' : '创建中…') : (editingLibrary ? '保存修改' : '创建馆藏')}
             </button>
             {formError ? <p className="form-error">{formError}</p> : null}
           </form>
@@ -730,15 +749,15 @@ export default function Workbench() {
       </div>
 
       <Panel
-        title="Manual import"
-        subtitle="Pick a writable library, then import a file or manga series directory from the current mounted path. Use this when the source already exists on the server."
+        title="手动导入"
+        subtitle="从当前挂载目录导入服务器上已经存在的文件或漫画目录。"
       >
         {libraries.length === 0 ? (
-          <EmptyState title="No libraries available" description="Register a target library before importing content." />
+          <EmptyState title="还没有可导入的馆藏" description="先注册一个目标馆藏。" />
         ) : (
           <div className="form-grid">
             <label className="field field-full">
-              <span className="field-label">Import target library</span>
+              <span className="field-label">目标馆藏</span>
               <select
                 className="select-input"
                 value={selectedImportLibraryId}
@@ -750,7 +769,7 @@ export default function Workbench() {
               >
                 {libraries.map((library) => (
                   <option key={library.id} value={library.id}>
-                    {library.name} · {library.type} · {library.import_policy}
+                    {library.name} · {libraryTypeLabels[library.type]} · {importPolicyLabels[library.import_policy]}
                   </option>
                 ))}
               </select>
@@ -758,17 +777,17 @@ export default function Workbench() {
 
             {selectedImportLibrary ? (
               <div className="field field-full">
-                <span className="field-label">Current target</span>
+                <span className="field-label">当前目标</span>
                 <p className="muted-copy">
-                  {selectedImportLibrary.path} · {selectedImportLibrary.writable ? 'writable' : 'read-only'} · {selectedImportLibrary.import_policy}
+                  {selectedImportLibrary.path} · {selectedImportLibrary.writable ? '可写' : '只读'} · {importPolicyLabels[selectedImportLibrary.import_policy]}
                 </p>
               </div>
             ) : null}
 
             {selectedImportLibrary && importDirectoryCandidates.length === 0 && importFileCandidates.length === 0 ? (
               <EmptyState
-                title="No import candidates here"
-                description="Browse to another mounted directory, or pick a different library type if the current files do not match."
+                title="当前目录没有可导入项"
+                description="切换挂载目录，或选择匹配当前文件类型的馆藏。"
               />
             ) : (
               <div className="stack-list">
@@ -779,13 +798,13 @@ export default function Workbench() {
                       <p>{entry.path}</p>
                     </div>
                     <div className="row-meta row-actions">
-                      <StatusBadge tone="neutral">directory</StatusBadge>
+                      <StatusBadge tone="neutral">目录</StatusBadge>
                       <button
                         type="button"
                         className="button button-secondary button-compact"
                         onClick={() => void selectDirectory(entry.path, selectedRoot)}
                       >
-                        Open
+                        打开
                       </button>
                       <button
                         type="button"
@@ -793,7 +812,7 @@ export default function Workbench() {
                         disabled={importingPath === entry.path}
                         onClick={() => selectedImportLibrary ? void handleImport(selectedImportLibrary, entry.path) : undefined}
                       >
-                        {importingPath === entry.path ? 'Importing…' : `Import ${entry.name}`}
+                        {importingPath === entry.path ? '导入中…' : `导入 ${entry.name}`}
                       </button>
                     </div>
                   </div>
@@ -812,7 +831,7 @@ export default function Workbench() {
                         disabled={importingPath === entry.path}
                         onClick={() => selectedImportLibrary ? void handleImport(selectedImportLibrary, entry.path) : undefined}
                       >
-                        {importingPath === entry.path ? 'Importing…' : `Import ${entry.name}`}
+                        {importingPath === entry.path ? '导入中…' : `导入 ${entry.name}`}
                       </button>
                     </div>
                   </div>
@@ -827,18 +846,18 @@ export default function Workbench() {
       </Panel>
 
       <Panel
-        title="Upload"
-        subtitle="Upload a single file into staging, then publish it into a writable target library through the shared job flow."
+        title="上传"
+        subtitle="上传单个文件到暂存区，再通过统一任务流写入可写馆藏。"
       >
         {uploadEligibleLibraries.length === 0 ? (
           <EmptyState
-            title="No upload targets yet"
-            description="Create a writable library with copy, move, or hardlink import policy before using upload."
+            title="还没有上传目标"
+            description="先创建一个使用复制、移动或硬链接策略的可写馆藏。"
           />
         ) : (
           <form className="form-grid" onSubmit={handleUpload}>
             <label className="field field-full">
-              <span className="field-label">Upload target library</span>
+              <span className="field-label">上传目标</span>
               <select
                 className="select-input"
                 value={selectedUploadLibraryId}
@@ -850,7 +869,7 @@ export default function Workbench() {
               >
                 {uploadEligibleLibraries.map((library) => (
                   <option key={library.id} value={library.id}>
-                    {library.name} · {library.type} · {library.import_policy}
+                    {library.name} · {libraryTypeLabels[library.type]} · {importPolicyLabels[library.import_policy]}
                   </option>
                 ))}
               </select>
@@ -858,15 +877,15 @@ export default function Workbench() {
 
             {selectedUploadLibrary ? (
               <div className="field field-full">
-                <span className="field-label">Current upload target</span>
+                <span className="field-label">当前上传目标</span>
                 <p className="muted-copy">
-                  {selectedUploadLibrary.path} · {selectedUploadLibrary.import_policy} · accepts {uploadAcceptValue(selectedUploadLibrary.type)}
+                  {selectedUploadLibrary.path} · {importPolicyLabels[selectedUploadLibrary.import_policy]} · 接受 {uploadAcceptValue(selectedUploadLibrary.type)}
                 </p>
               </div>
             ) : null}
 
             <label className="field field-full">
-              <span className="field-label">Upload file</span>
+              <span className="field-label">上传文件</span>
               <input
                 key={uploadInputKey}
                 className="text-input"
@@ -882,12 +901,12 @@ export default function Workbench() {
 
             {selectedUploadFile ? (
               <p className="muted-copy">
-                Ready to stage {selectedUploadFile.name} ({formatFileSize(selectedUploadFile.size)}).
+                已选择 {selectedUploadFile.name}（{formatFileSize(selectedUploadFile.size)}）。
               </p>
             ) : null}
 
             <button type="submit" className="button button-primary" disabled={uploading || !selectedUploadLibrary}>
-              {uploading ? 'Uploading…' : 'Upload file'}
+              {uploading ? '上传中…' : '上传文件'}
             </button>
             {uploadMessage ? <p className="muted-copy">{uploadMessage}</p> : null}
             {uploadError ? <p className="form-error">{uploadError}</p> : null}
@@ -897,11 +916,11 @@ export default function Workbench() {
 
       <div className="workbench-secondary-grid">
         <Panel
-          title="Libraries"
-          subtitle="Registered libraries stay readable here, with provider priorities and runtime actions visible at a glance."
+          title="馆藏"
+          subtitle="已注册馆藏、来源优先级和运行时动作集中显示。"
         >
           {libraries.length === 0 ? (
-            <EmptyState title="No libraries yet" description="Pick a mounted directory and register your first library." />
+            <EmptyState title="还没有馆藏" description="选择一个挂载目录并注册第一个馆藏。" />
           ) : (
             <div className="workbench-library-list">
               {libraries.map((library) => {
@@ -915,30 +934,30 @@ export default function Workbench() {
                       </div>
                       <div className="workbench-library-actions">
                         <button type="button" className="button button-secondary button-compact" onClick={() => void handleEditLibrary(library)}>
-                          Edit
+                          编辑
                         </button>
                         <button type="button" className="button button-secondary button-compact" onClick={() => void handleScan(library)}>
-                          Scan
+                          扫描
                         </button>
                         <button type="button" className="button button-danger button-compact" onClick={() => void handleDeleteLibrary(library)}>
-                          Delete
+                          删除
                         </button>
                       </div>
                     </div>
 
                     <div className="workbench-library-meta">
-                      <StatusBadge tone="neutral">{library.type}</StatusBadge>
-                      <StatusBadge tone={library.scan_mode === 'auto' ? 'info' : 'neutral'}>{library.scan_mode}</StatusBadge>
-                      <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? 'writable' : 'read-only'}</StatusBadge>
-                      <StatusBadge tone="neutral">{library.import_policy}</StatusBadge>
+                      <StatusBadge tone="neutral">{libraryTypeLabels[library.type]}</StatusBadge>
+                      <StatusBadge tone={library.scan_mode === 'auto' ? 'info' : 'neutral'}>{scanModeLabels[library.scan_mode]}</StatusBadge>
+                      <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? '可写' : '只读'}</StatusBadge>
+                      <StatusBadge tone="neutral">{importPolicyLabels[library.import_policy]}</StatusBadge>
                       <StatusBadge tone={library.metadata_auto_fetch ? 'info' : 'neutral'}>
-                        {library.metadata_auto_fetch ? 'auto metadata' : 'manual metadata'}
+                        {library.metadata_auto_fetch ? '自动元数据' : '手动元数据'}
                       </StatusBadge>
                     </div>
 
                     <div className="workbench-library-provider-summary">
-                      <p><strong>Metadata</strong><span>{providerSelectionSummary(providerCatalog?.metadata_downloaders, library.metadata_provider_order)}</span></p>
-                      <p><strong>Covers</strong><span>{providerSelectionSummary(providerCatalog?.image_fetchers, library.image_provider_order)}</span></p>
+                      <p><strong>元数据</strong><span>{providerSelectionSummary(providerCatalog?.metadata_downloaders, library.metadata_provider_order)}</span></p>
+                      <p><strong>封面</strong><span>{providerSelectionSummary(providerCatalog?.image_fetchers, library.image_provider_order)}</span></p>
                     </div>
                   </div>
                 );
@@ -947,11 +966,11 @@ export default function Workbench() {
           )}
         </Panel>
 
-        <Panel title="Ingest jobs" subtitle="Uploads, imports, scans, and metadata refreshes stay visible instead of disappearing behind one-shot buttons.">
+        <Panel title="导入任务" subtitle="上传、导入、扫描和元数据刷新都保留可见状态。">
           <JobList
             jobs={ingestJobs}
-            emptyTitle="No ingest jobs yet"
-            emptyDescription="Scan or upload into a library to create the first tracked ingest job."
+            emptyTitle="还没有导入任务"
+            emptyDescription="扫描或上传内容后，任务会显示在这里。"
             onRetry={(job) => {
               void handleRetryJob(job.id, job.type);
             }}
@@ -962,11 +981,11 @@ export default function Workbench() {
       </div>
 
       <div className="workbench-secondary-grid">
-        <Panel title="Processing" subtitle="Derived thumbnails and text extracts now run as first-class background work under the runtime root.">
+        <Panel title="处理任务" subtitle="缩略图和全文提取作为后台任务运行。">
           <JobList
             jobs={processingJobs}
-            emptyTitle="No processing jobs yet"
-            emptyDescription="A successful scan will queue thumbnail and text extraction work when derived assets are missing or stale."
+            emptyTitle="还没有处理任务"
+            emptyDescription="扫描成功后，缺失或过期的派生资源会进入处理队列。"
             onRetry={(job) => {
               void handleRetryJob(job.id, job.type);
             }}
@@ -974,11 +993,11 @@ export default function Workbench() {
           />
         </Panel>
 
-        <Panel title="Quarantine" subtitle="Failed ingest inputs should stay inspectable even after they leave staging or the target library.">
+        <Panel title="隔离区" subtitle="失败输入会保留在可检查的位置，便于重试和排查。">
           <QuarantineList
             entries={quarantineEntries}
-            emptyTitle="No quarantined inputs"
-            emptyDescription="Failed uploads or imports that need isolation will show up here."
+            emptyTitle="没有隔离输入"
+            emptyDescription="需要隔离的失败上传或导入会显示在这里。"
             onRetry={(entry) => {
               void handleRetryJob(entry.job_id, entry.job_type);
             }}
@@ -987,19 +1006,19 @@ export default function Workbench() {
         </Panel>
       </div>
 
-      <Panel title="Users" subtitle="Account visibility stays here even before richer membership and permission controls arrive.">
+      <Panel title="用户" subtitle="当前实例的账号记录集中显示。">
         {users.length === 0 ? (
-          <EmptyState title="No users found" description="User records are empty on this instance." />
+          <EmptyState title="没有用户记录" description="当前实例还没有可显示的账号。" />
         ) : (
           <div className="stack-list">
             {users.map((entry) => (
               <div key={entry.id} className="list-row">
                 <div>
                   <h3>{entry.username}</h3>
-                  <p>{entry.email || 'No email set'}</p>
+                  <p>{entry.email || '未设置邮箱'}</p>
                 </div>
                 <div className="row-meta">
-                  <StatusBadge tone={entry.role === 'admin' ? 'info' : 'neutral'}>{entry.role}</StatusBadge>
+                  <StatusBadge tone={entry.role === 'admin' ? 'info' : 'neutral'}>{userRoleLabels[entry.role] || entry.role}</StatusBadge>
                   <span>{formatDate(entry.created_at)}</span>
                 </div>
               </div>
@@ -1055,14 +1074,14 @@ function ProviderOrderEditor({
                   <span>{provider.label}</span>
                 </label>
                 <div className="row-meta row-actions">
-                  {enabled ? <StatusBadge tone="info">priority {selectedIndex + 1}</StatusBadge> : <StatusBadge tone="neutral">disabled</StatusBadge>}
+                  {enabled ? <StatusBadge tone="info">优先级 {selectedIndex + 1}</StatusBadge> : <StatusBadge tone="neutral">已关闭</StatusBadge>}
                   <button
                     type="button"
                     className="button button-secondary button-compact"
                     disabled={!enabled || selectedIndex === 0}
                     onClick={() => onMove(provider.name, -1)}
                   >
-                    Up
+                    上移
                   </button>
                   <button
                     type="button"
@@ -1070,7 +1089,7 @@ function ProviderOrderEditor({
                     disabled={!enabled || selectedIndex === selected.length - 1}
                     onClick={() => onMove(provider.name, 1)}
                   >
-                    Down
+                    下移
                   </button>
                 </div>
               </div>

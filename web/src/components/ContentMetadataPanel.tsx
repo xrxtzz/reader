@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import type { Job, MetadataRefreshAck } from '../api/client';
 import { useAuthStore } from '../store/auth';
-import { formatTimestamp, jobStatusTone, latestJob } from './job-ui';
+import { ReaderIcon } from './icons';
+import { formatJobStatus, formatTimestamp, jobStatusTone, latestJob } from './job-ui';
 import { Panel, StatusBadge } from './ui';
 
 async function fetchLatestMetadataRefresh(resourceId: string) {
@@ -91,6 +92,7 @@ export function ContentMetadataPanel({
       action={
         isAdmin ? (
           <button type="button" className="button button-secondary" onClick={() => void handleRefresh()} disabled={refreshing}>
+            <ReaderIcon name="refresh" size={16} />
             {refreshing ? '提交中…' : '刷新元数据'}
           </button>
         ) : null
@@ -112,7 +114,7 @@ export function ContentMetadataPanel({
                   ) : recentJob ? (
                     <span className="row-meta">
                       <StatusBadge tone={jobStatusTone(recentJob.status)}>
-                        {recentJob.status}
+                        {formatJobStatus(recentJob.status)}
                       </StatusBadge>
                       <span>{formatTimestamp(recentJob.updated_at)}</span>
                     </span>
@@ -129,6 +131,12 @@ export function ContentMetadataPanel({
                     : recentJob?.message || '无'}
                 </dd>
               </div>
+              {recentJob?.error_code ? (
+                <div>
+                  <dt>错误代码</dt>
+                  <dd>{recentJob.error_code}</dd>
+                </div>
+              ) : null}
               {ackNotice ? (
                 <div>
                   <dt>最近请求</dt>
