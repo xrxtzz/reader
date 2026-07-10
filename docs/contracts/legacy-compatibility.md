@@ -1,0 +1,404 @@
+---
+status: normative
+scope: implementation
+owner: platform
+last_verified: "2026-07-10"
+supersedes: []
+---
+
+# Legacy v1 兼容契约
+
+本文把仓库当前 `/api/v1`、Go model 与 SQLite schema 和目标产品契约明确分层。它的目的不是长期保留所有历史语义，而是在不伪称“目标能力已实现”的前提下，给出可审计、可回滚的数据与接口演进路径。
+
+> Current v1 快照基于 2026-07-10 的仓库实现。代码仍是当前行为的最终事实来源；本文中的 `/api/v2` 只代表 Target，当前 router 未实现。
+
+## 1. 最重要的兼容决定
+
+`Collection` 与 legacy `Library` 是同一个领域身份：
+
+```text
+Collection.id == v1 Library.id == SQLite libraries.id
+target collection_id == v1 library_id
+```
+
+因此：
+
+- 不新增一个与 `libraries` 并列、再通过外键关联的 `collections` 身份层；
+- 不要求为了采用产品语言立刻物理重命名数据库表；
+- 目标 adapter 可以直接把 `Library` projection 翻译为 `Collection` projection；
+- 日后即使数据库仍保留 `libraries` / `library_id`，产品和 `/api/v2` 也统一使用 Collection；
+- 任何 ID 迁移都必须是例外方案，不能作为默认重命名步骤。
+
+## 2. 术语与字段映射
+
+| Target | Current v1 / storage | 兼容规则 |
+| --- | --- | --- |
+| `Collection` | `Library`、`libraries` | 同一实体、同一 ID |
+| `CollectionKind` | `LibraryType` | 值均为 `book | manga | paper` |
+| `collection_id` | `library_id` | adapter 只改字段名，不改 identity |
+| `CollectionSource` / `CollectionSourceOpsResource` | `LibrarySource`、`library_sources` | 同一 source identity；legacy `mode = watch_folder` 原样映射，primary path 映射为 primary source |
+| `IntakeChannel` | scan/import/upload handler 与 Job type | 只描述一次动作；不能投影成持久化 SourceMode |
+| `CollectionAccess` / `CollectionAccessResource` | `library_access` + `libraries.visibility` | v2 projection 统一输出 |
+| `CollectionOpsDetail` | `Library` 中 path/source/write/scan/provider 字段 | 仅 admin/ops 暴露 |
+| `CatalogItem.collection_id` | books/manga_series/papers 的 `library_id` | 直接映射 |
+| `Shelf.owner_user_id` | `shelves.user_id` | 重命名 |
+| `Shelf.collection_id` | 无 | 必须新增并回填 |
+| `Shelf.visibility` | `shelves.is_public` | `false -> private`；`true -> collection_members`，仍受父 Collection 权限限制 |
+| `Tag.collection_id` | 无；Current v1 tag 全局 | 必须新增/拆分并回填，不能把实例级全局 tag 固化为 Target |
+| `Tag.scope` | 无 | Target 为 `personal | collection_shared` |
+| `ReadingState` | `reading_progress` | 只部分映射；Current v1 无 revision/device/cursor |
+| `ContentRevision` | 无稳定公共 identity | Target locator/annotation 必须绑定；迁移时从文件指纹或派生版本建立 |
+| `locator` | `position: string` | 解析成功后转换；无法识别时保留 raw legacy value |
+| `Bookmark` | `bookmarks` | 只部分映射；Current v1 无 updated/revision/tombstone |
+| `Annotation` | 无 | Target 为 `highlight | text_note | ink`，不能由 Bookmark.note 冒充 |
+
+## 3. Current v1：已实现的接口面
+
+以下路径当前位于 `/api/v1` 且需要认证，除非另有说明。
+
+### 3.1 Library / intake / operations
+
+```text
+GET    /libraries
+POST   /libraries
+GET    /libraries/{id}
+PUT    /libraries/{id}
+DELETE /libraries/{id}
+GET    /libraries/{id}/access
+PUT    /libraries/{id}/access
+GET    /libraries/{id}/sources
+POST   /libraries/{id}/sources
+PUT    /libraries/{id}/sources/{sourceId}
+DELETE /libraries/{id}/sources/{sourceId}
+POST   /libraries/{id}/scan
+POST   /libraries/{id}/import
+POST   /libraries/{id}/upload
+GET    /jobs
+POST   /jobs/{id}/retry
+GET    /quarantine
+```
+
+Current v1 `Library` payload 混合了两类信息：
+
+- 普通产品信息：`id`、`name`、`type`、`visibility`；
+- admin/ops 信息：`path`、`sources`、`scan_mode`、`writable`、`import_policy`、provider order 与 apply policy。
+
+Target 必须拆成普通 Collection projection 与 CollectionOpsDetail。兼容 adapter 不应把 path 自动复制进普通 `/api/v2/collections` 响应。
+
+SourceMode 迁移规则：
+
+- Current v1 的 `library_sources.mode` 统一为 `watch_folder`；legacy `Library.path` 也补成 primary `watch_folder`。
+- `writable = true` 只表达允许写入，不足以证明目录生命周期由平台管理，因此不能据此自动改成 `managed_folder`。
+- 兼容 adapter 保留 Source ID、path、writable、import policy、watch 和 primary 语义。
+- 只有管理员显式创建 managed Source，或经过可审计的“adopt as managed”动作，才生成 `mode = managed_folder`。
+- writable watch folder 仍可以作为 upload/import target，但每次写入都必须重新验证文件系统能力。
+
+### 3.2 Catalog 与二进制内容
+
+Current v1 按内容类型提供 `/books`、`/manga`、`/papers` 及其 detail、cover、file/stream/pages 路径。对应存储表以 `library_id` 归属 Library。
+
+兼容规则：
+
+- 目标响应把 `library_id` 投影为 `collection_id`；
+- v1 响应继续使用已存在的字段，不在同一稳定 payload 中长期同时返回两个同义字段；
+- 路径和磁盘位置不进入普通内容 summary/detail；
+- manga series 是 CatalogItem，chapter 才是 ReadingUnit。
+
+### 3.3 Shelf
+
+Current v1 路径：
+
+```text
+GET    /shelves
+POST   /shelves
+GET    /shelves/{id}
+PUT    /shelves/{id}
+DELETE /shelves/{id}
+POST   /shelves/{id}/items
+DELETE /shelves/{id}/items/{contentType}/{contentId}
+```
+
+Current v1 storage：
+
+```text
+shelves(id, user_id, name, description, is_public, created_at)
+shelf_items(shelf_id, content_type, content_id, position)
+```
+
+这意味着当前实现：
+
+- Shelf 没有 `collection_id`；
+- ShelfItem 没有到三类内容表的通用外键；
+- add item 没有验证 content existence、Collection 归属或访问权；
+- 一个 Shelf 可以混入多个 Library 的内容；
+- `GET /shelves` 会返回自己的 Shelf 与 `is_public = 1` 的 Shelf；
+- detail 读取没有等价的 owner/public 条件保护，不能作为 Target 权限语义。
+
+这些都是 Current v1 兼容事实，不是 Target 允许的产品能力。
+
+### 3.4 Tag
+
+Current v1 路径：
+
+```text
+GET    /tags
+POST   /tags
+DELETE /tags/{id}
+GET    /tags/{id}/items
+GET    /tags/{contentType}/{contentId}
+POST   /tags/{contentType}/{contentId}
+DELETE /tags/{contentType}/{contentId}/{tagId}
+GET    /organization/{contentType}/{contentId}
+```
+
+Current v1 `tags.name` 在整个实例内唯一，tag 本身没有 `collection_id`、scope 或 owner。Target 要求每个 Tag 必有 Collection context，并使用：
+
+- `collection_shared`：该 Collection 内共享；
+- `personal`：同一 Collection 内仅 owner 可见。
+
+兼容层不能继续把全局 tag 直接暴露为 Target Tag。它必须按实际 assignments 所属 Collection 拆分或进入待处理队列。
+
+### 3.5 Progress 与 Bookmark
+
+Current v1 路径：
+
+```text
+GET    /progress/{contentType}/{contentId}
+PUT    /progress/{contentType}/{contentId}
+GET    /progress/batch/{contentType}?ids=...
+GET    /bookmarks/{contentType}/{contentId}
+POST   /bookmarks/{contentType}/{contentId}
+DELETE /bookmarks/{id}
+```
+
+Current v1 progress 是 `(user_id, content_type, content_id)` 唯一行，PUT 使用无条件 upsert。Bookmark 使用 `position: string`、可选 note，删除是立即硬删除。
+
+`contentType` 当前由 path/client 传入，handler 没有把它验证为稳定 enum；Web client 的 legacy union 是 `book | manga | paper`，而 Target ReadingUnitType 是 `book | manga_chapter | paper`。迁移时必须检查每条 manga 记录实际指向 series 还是 chapter，不能只做字符串重命名。
+
+因此当前服务端虽然可以让两个设备读到同一行，但实际是 last-write-wins，且没有：
+
+- typed locator validation；
+- resource revision 与 conditional update；
+- device identity 与 client mutation id；
+- change cursor / incremental sync；
+- delete tombstone；
+- annotation/highlight；
+- 稳定的冲突响应。
+
+不得把“共享同一服务端数据库行”描述为完整的跨设备同步。
+
+## 4. Target `/api/v2` 与 v1 路径关系
+
+| Target path | Current v1 source | 必要转换 |
+| --- | --- | --- |
+| `/api/v2/collections` | `/api/v1/libraries` | 保持 ID，拆分 summary 与 ops projection |
+| `/api/v2/collections/{collection_id}` | `/api/v1/libraries/{id}` | 保持 ID，统一 Collection 字段与权限语义 |
+| `/api/v2/collections/{collection_id}/sources` | `/api/v1/libraries/{id}/sources` | 保持 Source ID，并应用 SourceMode 迁移规则 |
+| `/api/v2/collections/{collection_id}/shelves` | `/api/v1/shelves` | 先补 collection scope 与 same-collection 校验 |
+| `/api/v2/collections/{collection_id}/tags` | `/api/v1/tags` | 先补 collection context、scope 与拆分映射 |
+| `/api/v2/reading-memory/...` | `/api/v1/progress`、`/bookmarks` | 解析 locator，并补 revision、device、cursor 与 tombstone |
+
+兼容期原则：
+
+1. v1 路径继续返回 v1 字段和响应形状；
+2. v2 路径只返回 Target 字段，不在 Target schema 中混入 legacy alias；
+3. 两层可以共享 service/domain implementation，但必须有显式 transport adapter；
+4. 新能力只在 v2 增长，不反向改变 v1 字段语义；
+5. v1 的安全缺口可以做兼容性 hardening，安全修复不受“旧行为”承诺保护。
+
+## 5. Shelf 数据迁移
+
+### 5.1 Additive schema 阶段
+
+先增加 nullable `shelves.collection_id`，同时保留 `user_id`：
+
+```text
+shelves.collection_id -> libraries.id
+shelves.user_id        -> Target owner_user_id
+```
+
+在回填完成前：
+
+- legacy 未分配 Shelf 可以读取；
+- 不能通过 v2 创建或修改未分配 Shelf；
+- 新建 Shelf 必须显式给出 `collection_id`；
+- 新增 item 必须验证 item 所属 Library 等于 Shelf collection。
+
+### 5.2 回填分类
+
+对每个 Shelf 解析所有有效 item 的 Library/Collection 集合：
+
+| 情况 | 迁移动作 |
+| --- | --- |
+| 恰好一个 Collection | 原 ID 不变，直接回填 `collection_id` |
+| 多个 Collection | 按 Collection 拆分，保持各自相对顺序 |
+| 空 Shelf | 不猜测；标记 `needs_owner_choice`，由 owner 选择 Collection |
+| 存在孤儿 item | 输出审计报告并隔离该 item，不静默删除 |
+| owner 无 Collection access | 标记冲突，修正权限或移交后再迁移 |
+
+mixed shelf 拆分建议：
+
+1. 按最小原始 `position` 排序各 Collection 组；
+2. 第一组保留 legacy Shelf ID，降低已有链接失效；
+3. 其余组生成新 Shelf ID，并在名称后追加 Collection 名称以避免碰撞；
+4. 保存 `legacy_shelf_id -> migrated_shelf_ids[]` 审计映射；
+5. 每组内重新编号连续 position，但保持相对顺序；
+6. 原 `is_public = true` 映射为 `collection_members`，且仍验证访问父 Collection。
+
+### 5.3 约束收紧
+
+全部回填后才执行：
+
+- `shelves.collection_id NOT NULL`；
+- 同 Collection 内的 Shelf name uniqueness（若产品需要）；
+- service-layer content existence 与 same-collection 校验；
+- 删除 CatalogItem 时级联清理 ShelfItem；
+- v1 add item 也必须经过相同校验，禁止重新产生 mixed shelf。
+
+跨 Collection 的“我的书架”只能作为 query aggregation，不再落成无 scope 的 Shelf 行。
+
+## 6. Tag 数据迁移
+
+### 6.1 Additive schema 阶段
+
+Target Tag 至少需要：
+
+```text
+collection_id  NOT NULL -> libraries.id
+scope          NOT NULL -> personal | collection_shared
+owner_user_id  NULL for collection_shared; required for personal
+```
+
+由于 Current v1 Tag 可以同时赋给多个 Library 的内容，不能直接给原 tag 行随意选择一个 Collection。
+
+### 6.2 回填分类
+
+| Current tag assignment | 迁移动作 |
+| --- | --- |
+| 只落在一个 Collection | 保留一个 tag identity，回填该 `collection_id` |
+| 落在多个 Collection | 每个 Collection 克隆一个 Target Tag，分别迁移 assignments |
+| 没有 assignment | 标记 `needs_scope_choice`，不猜测 Collection |
+| assignment 指向不存在的内容 | 输出孤儿审计，不静默计入任何 Collection |
+
+Current v1 没有 tag owner，默认只能安全迁为 `collection_shared`。若要迁为 `personal`，必须有额外的创建者/使用者证据或用户确认。
+
+目标唯一性建议：
+
+```text
+collection_shared: UNIQUE(collection_id, scope, normalized_name)
+personal:          UNIQUE(collection_id, scope, owner_user_id, normalized_name)
+```
+
+## 7. Reading Memory 迁移
+
+### 7.1 Position 解析
+
+Current v1 `position` 是 string，内部可能是 JSON，也可能是未知旧值。迁移器按以下顺序处理：
+
+1. 基于 content reference 找到真实格式和 ReadingUnit；
+2. 用文件指纹或稳定派生结构为当前内容快照建立 ContentRevision；
+3. 尝试 JSON parse；
+4. 根据字段组合识别 `epub_cfi`、`pdf_page`、legacy scroll ratio 或 manga page index；
+5. 能无歧义识别时生成带 schema version 与 content revision 的 typed locator；
+6. 无法识别时保留 `legacy_position_raw` 与 `migration_status = unresolved`；
+7. 不将只有 progress 的记录伪造为精确 locator。
+
+legacy `content_type = manga` 只有在 `content_id` 能明确解析为 chapter 时才能迁为 `manga_chapter`；series-level 记录需要通过最近章节证据、用户确认或降级为 unresolved，不能给 series 伪造 ReadingUnit。
+
+### 7.2 State 与 Bookmark
+
+- 每条 progress 迁为一个 ReadingState，并签发初始 revision。
+- 每个存在 legacy Reading Memory 的用户创建一个稳定 synthetic `legacy_v1` ClientDevice（`type = other`）；它只用于 provenance，不表示真实物理设备，也不提供认证能力。
+- ReadingState 的 `source_device_id` 指向该 synthetic device；Bookmark 的初始迁移 change 同样记录该来源上下文。
+- progress 没有 `created_at`：优先用非空 `started_at`，否则以 `updated_at` 作为迁移后的 `created_at`，并保留迁移审计记录；`updated_at` 原值不丢失。
+- Bookmark 的 `updated_at` 初始等于 legacy `created_at`。
+- 初始迁移 change 与后续 v1 adapter write 使用服务端生成的 mutation ID；它可以追踪已接受请求，但不能为缺少 client mutation ID 的 v1 重试提供幂等保证。
+- `is_finished = true` 映射为 `status = finished`；否则按 progress 映射为 not_started/in_progress。
+- legacy bookmark 保持原 ID，成功解析 position 后生成 locator。
+- Bookmark.note 只迁为 Bookmark.note，不生成 Annotation。
+- 目标存储为删除保留 tombstone；v1 DELETE adapter 可以返回 `204`，内部仍生成删除 change。
+
+### 7.3 v1 无 revision 写入的兼容折衷
+
+v1 `PUT /progress` 无法提供 `base_revision`。兼容期若继续接受：
+
+- 将其标记为 `legacy_unconditional` mutation；
+- 服务端仍签发新 revision 并写入 change feed；
+- 不能向 v1 客户端承诺冲突检测；
+- 应监控调用量并尽快迁移 Web 到 v2；
+- v1 write sunset 后改为只读或返回明确 upgrade error。
+
+不能为了兼容 v1 而让 v2 conditional update 也退化为 last-write-wins。
+
+## 8. 兼容迁移依赖
+
+以下 Phase 只描述安全迁移所需的技术前后关系，不决定项目阶段优先级；实际排期以 [Roadmap](../delivery/roadmap.md) 为准。
+
+### Phase 0：文档与 adapter vocabulary
+
+- 产品文案和新 contract 统一使用 Collection；
+- 保留 v1 path/field；
+- 建立 schema translation tests；
+- 不做物理表重命名。
+
+### Phase 1：补 scope 与校验
+
+- Shelf 添加 nullable collection_id，开始回填；
+- Tag 添加 collection context/scope，开始拆分回填；
+- 所有新 organization write 执行 content existence、access 和 same-collection 校验；
+- 修复 v1 detail/list 权限不一致。
+
+### Phase 2：发布 v2 read model
+
+- Collection summary/detail 与 ops detail 分离；
+- 内容 response 使用 collection_id；
+- Shelf 与 Tag 只返回已迁移记录；
+- global pages 通过 aggregation endpoint 获取，不建立 global domain row。
+
+### Phase 3：发布 Reading Memory sync
+
+- typed locator、revision、device、mutation id、cursor 与 tombstone 可用；
+- Web 先迁移，验证两个客户端实现的一致性；
+- v1 progress/bookmark 由 adapter 投影。
+
+### Phase 4：收紧与退役
+
+- Shelf collection_id 设为非空；
+- 移除产生 global tag/mixed shelf 的旧写路径；
+- v1 写接口进入 sunset，再根据使用量决定只读或移除；
+- 数据库表是否从 libraries 物理改名另行评估，不作为产品交付前置条件。
+
+## 9. Compatibility promise
+
+兼容期承诺：
+
+- v1 Library/Content ID 不因产品改名而变化；
+- 已能解析的 progress/bookmark position 不丢失；
+- Shelf/Tag 拆分有审计映射，孤儿数据不静默删除；
+- v1 transport 保持既有字段语义，安全修复除外；
+- v2 schema 不把未实现能力宣称为 Current。
+
+不承诺：
+
+- 继续支持创建 mixed-collection Shelf；
+- 继续支持实例级全局 Tag；
+- v1 progress write 获得 revision conflict guarantee；
+- 通过公开 Shelf 绕过 Collection access；
+- 为无法识别的 opaque position 猜测精确 locator；
+- 永久保留所有 v1 写路径。
+
+## 10. Compatibility acceptance conditions
+
+兼容实现必须满足以下无状态条件；是否已经满足只在 [Checklist](../delivery/checklist.md) 与 [Verification Log](../delivery/qa/verification-log.md) 记录：
+
+- Collection 与 Library adapter 保持 ID 1:1。
+- 普通 Collection payload 不泄漏 path/source ops 字段。
+- Shelf homogeneous/mixed/empty/orphan 四类迁移均有 fixture。
+- 迁移后所有 ShelfItem 与父 Shelf 属于同一 Collection。
+- Tag single/multi/empty/orphan 四类迁移均有 fixture。
+- 迁移后所有 Tag 必有 collection_id 与有效 scope。
+- v1 public Shelf 无法扩大父 Collection 权限。
+- legacy position 可解析与不可解析样本均保留证据。
+- v1 progress 写入会产生 v2 revision/change event。
+- Bookmark delete 对 v2 sync 产生 tombstone。
+- 文档、OpenAPI、adapter test 清晰标注 Current v1 与 Target v2。

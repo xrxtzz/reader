@@ -1,8 +1,15 @@
+---
+status: tracker
+scope: implementation
+owner: delivery
+last_verified: "2026-07-10"
+supersedes:
+  - docs/checklist.md
+---
+
 # Product Checklist
 
-> 状态：Primary Tracker
->
-> 目的：作为当前项目**唯一的整体功能 checklist**，按目标产品需求维护功能覆盖、实现状态和预计工作量。
+本文件是当前项目**唯一的功能覆盖状态事实源**，按目标产品需求维护实现状态和预计工作量。
 
 ---
 
@@ -21,8 +28,19 @@
 - 如果后端已有、某端未接入，状态统一记为 `[-]`。
 - 如果只是重构实现、不改变产品能力覆盖，只更新状态或备注，不新增伪需求。
 - 本文档保持客观，不承担“当前建议先做什么”的职责。
-- 阶段顺序与优先级判断以 `docs/roadmap.md` 为准。
+- 阶段顺序与优先级判断以 [Roadmap](roadmap.md) 为准。
 - 当前实现只用于判断**状态**和补充**备注**，不用于决定 checklist 的拆分方式。
+- 正式产品术语以 [Terminology](../product/terminology.md) 为准；表格说明中的 `library` 表示现有代码和 v1 API 的 legacy 名称。
+
+Checklist 是能力地图的可验证实现切片，不重新拥有目标定义。章节与 [Product Capabilities](../product/capabilities.md) 的覆盖关系如下：
+
+| Checklist 范围 | Capability prefixes |
+|---|---|
+| Self-hosted / sources / Collection / intake | `HOST-*`、`COLL-*`、`INGEST-*` |
+| Metadata / discovery / detail | `META-*`、`DISC-*`、`CAT-*` |
+| Reader / Reading Memory | `READ-*`、`MEM-*` |
+| Organization | `ORG-*` |
+| Operations / clients / Web | `OPS-*`、`CLIENT-*`、`WEB-*` |
 
 ---
 
@@ -74,22 +92,25 @@
 | [x] | 用户可以把已挂载目录选为内容来源 | E2 | 后端和 Web 已有最小路径选择能力 |
 | [x] | 系统会限制内容来源必须落在允许的挂载目录下 | E2 | 已有路径校验 |
 | [x] | 用户可以清楚看到每个挂载目录的健康状态 | E2 | Workbench 已展示 `available / missing / invalid / inaccessible`、可读性说明和错误信息 |
-| [x] | 系统会拒绝与已有 library 完全重复的来源路径 | E1 | 后端已拒绝 exact duplicate |
-| [x] | 系统会拒绝与已有 library 父子重叠的来源路径 | E2 | 后端已拒绝 nested / ancestor overlaps |
+| [x] | 系统会拒绝与已有馆藏来源完全重复的路径 | E1 | legacy `/libraries` API 已拒绝 exact duplicate |
+| [x] | 系统会拒绝与已有馆藏来源父子重叠的路径 | E2 | legacy `/libraries` API 已拒绝 nested / ancestor overlaps |
 | [x] | 用户在提交前就能避免选择冲突来源路径 | E2 | Workbench 已做来源路径冲突预检查，create / update 仍由后端最终兜底拒绝 |
-| [ ] | 一个内容库可以聚合多个来源目录 | E5 | 后续能力 |
+| [x] | 一个馆藏可以聚合多个来源目录 | E5 | 已新增 `library_sources` 实体、admin API 和 Workbench 追加 / 移除来源目录入口；scanner 与 watcher 会按 legacy library 的多个来源根扫描 / 重扫 |
 
-### 3.3 Library Management
+### 3.3 Collection Management
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以创建书籍 / 漫画 / 论文三类内容库 | E2 | 已支持 |
-| [x] | 用户可以查看内容库列表 | E1 | 已支持 |
-| [x] | 用户可以修改内容库基础配置 | E2 | Web Workbench 已补回 name / path / scan mode / writable / import policy 编辑 |
-| [x] | 用户可以删除内容库 | E1 | 已支持 |
-| [x] | 用户可以声明内容库是否允许写入 | E1 | writable 已接入 |
-| [x] | 用户可以声明导入策略 | E1 | import policy 已接入 |
-| [ ] | 用户可以管理谁能访问某个内容库 | E3 | 仍缺细粒度权限 |
+| [x] | 用户可以创建书籍 / 漫画 / 论文三类馆藏 | E2 | legacy `Library` 实体已支持 |
+| [x] | 用户可以查看馆藏列表 | E1 | 已支持 |
+| [x] | 用户可以修改馆藏基础配置 | E2 | Web Workbench 已支持 name / type / path / scan mode / writable / import policy；type 仅允许空馆藏修改 |
+| [x] | 用户可以删除馆藏 | E1 | 已支持 |
+| [x] | 用户可以声明馆藏的默认写入能力 | E1 | legacy library writable 已接入；目标上由 Source 显式配置与实际文件系统能力最终决定 |
+| [x] | 用户可以声明馆藏的默认导入策略 | E1 | import policy 已接入；目标上 Source 可覆盖默认值 |
+| [x] | 用户可以管理谁能访问某个馆藏 | E3 | legacy library 已支持 `public/private` 可见性和账号绑定；主要内容访问会按 public 或 `library_access` 过滤 |
+| [x] | 产品文档已把 Collection / 馆藏定义为正式概念 | E1 | 已建立正式术语、领域模型和 compatibility 文档 |
+| [ ] | Web 用户文案不再把馆藏称作书架 | E1 | `/collections` 当前仍显示“书架”，与真实 Shelf 冲突 |
+| [ ] | 新版公共 API 提供正式 Collection transport | E5 | 当前仍使用 `/api/v1/libraries` 与 `library_id` |
 
 ### 3.4 Content Intake & Ingestion
 
@@ -140,6 +161,7 @@
 | [x] | 系统会记录当前元数据来源 | E1 | `metadata_source` 已落库，书籍还会记录 provider ref、评分和评分人数 |
 | [x] | 书籍和漫画 library 可以单独配置 metadata provider 顺序 | E3 | Workbench 已按 library 提供 Jellyfin-style metadata downloader 启停和优先级配置；paper library 也支持 metadata provider 顺序 |
 | [x] | 书籍和漫画 library 可以单独配置 image fetcher 顺序 | E3 | Workbench 已按 library 提供 image fetcher 启停和优先级配置，允许 metadata 和封面来自不同 provider |
+| [x] | library 可以配置刮削写入策略 | E2 | 已支持 `overwrite_unlocked` 与 `fill_missing`，自动抓取和手动 metadata refresh 都会遵守 |
 | [x] | 远端封面会下载到 managed thumbnail 路径而不只停留在 provider URL | E2 | metadata refresh 与扫描后的 auto-fetch 现在都会把书籍 / 漫画 cover 落到 `thumbnails/` 并写回 `cover_path`；远端图片请求会带浏览器式 headers 以兼容 Douban 图片域 |
 | [x] | 用户可以锁定本地元数据覆盖 | E1 | 已有基础字段 |
 | [-] | 锁定状态会在自动抓取和手动刷新时被一致遵守 | E2 | 自动抓取已尊重锁定；手动 refresh job 化后也会在入队前和执行时校验，仍需补更多边界验证 |
@@ -187,7 +209,7 @@
 | [x] | 书籍有独立 detail 页面 | E5 | 新 Web 基线已补上 |
 | [x] | 漫画有独立 detail 页面 | E2 | 已实现 |
 | [x] | 论文有独立 detail 页面 | E5 | 新 Web 基线已补上 |
-| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 书籍与论文 detail 已进一步去掉内嵌预览、把阅读入口拆到独立 reader route，三类 detail 也都接了 metadata panel，但 organization 仍缺失 |
+| [x] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 都已接入 metadata、阅读入口、下载 / 章节访问和 organization panel，可直接管理标签与书架归属 |
 
 ### 3.9 Reading Access
 
@@ -200,7 +222,7 @@
 | [x] | 用户可以下载原始文件 | E1 | 后端已支持 |
 | [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 与论文 PDF reader 已统一到内容优先、顶部/底部常驻的 immersive shell；桌面端键盘翻页、正文点击回收焦点和触摸手势基线已开始收口到共享 shell，但漫画 reader 仍未收敛到同一套外壳，Safari / 移动端等跨浏览器手势也还需继续验收 |
 
-### 3.10 Reading Continuity
+### 3.10 Reading Memory & Cross-Device Continuity
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
@@ -208,10 +230,21 @@
 | [x] | 系统支持批量读取阅读进度 | E1 | 已实现 |
 | [x] | 用户可以创建书签 | E2 | 已实现 |
 | [x] | 用户可以删除书签 | E1 | 已实现 |
-| [-] | 不同格式的位置语义足够稳定供多端复用 | E2 | 书籍 EPUB/PDF/TXT 已落到 `epub_cfi` / `pdf_page` / `scroll_ratio`；Web EPUB 已不再把不稳定的章节内页码当作固定页码展示，并补了对引擎翻页与 reflow 位置追踪的回归测试，但其他内容类型和多端契约仍需继续收敛 |
+| [-] | 不同格式的位置语义足够稳定供多端复用 | E3 | EPUB/PDF/TXT 已有 CFI/page/scroll JSON，但 transport 仍是未校验 string，缺 schema version 和 manga chapter locator |
 | [-] | 用户可以从首页和详情页恢复阅读 | E2 | 书籍 EPUB/PDF/TXT 已支持从 detail 和 dashboard continue reading，但还不是跨类型完整方案 |
+| [ ] | 漫画进度附着到具体 Manga Chapter | E3 | 当前 Web 漫画没有章节级 progress/bookmark 闭环 |
+| [-] | 论文进度可以从服务端恢复 | E2 | Paper Reader 会读写 page state，但 Detail 与跨设备体验尚未形成完整 Resume |
+| [ ] | Reading State 写入具有 revision 与幂等 mutation ID | E5 | 当前为无条件 last-write-wins upsert |
+| [ ] | 客户端可以增量拉取 Reading Memory changes | E5 | 缺 change cursor、tombstone 和 delta API |
+| [ ] | 系统记录状态来自哪台设备 | E3 | 缺 Client Device 与 last-device 语义 |
+| [ ] | 并发或离线修改具有明确冲突策略 | E5 | 当前后写静默覆盖前写 |
+| [ ] | 用户可以创建、编辑和删除文本高亮与笔记 | E8 | 尚无 Annotation 领域对象、表或接口 |
+| [ ] | PDF Reader 具有可选择文本的 text layer | E5 | 当前主要为 canvas 渲染，不能创建稳定文本高亮 |
+| [ ] | PDF Annotation 可以在电脑、手机和 iPad 间同步 | E8 | 依赖 locator、revision、change cursor 和客户端实现 |
+| [ ] | PDF 手写以归一化矢量笔迹保存和同步 | E8 | 尚无 Ink schema 或渲染层 |
+| [ ] | 文件 revision 改变后能够重映射或隔离旧标注 | E8 | 尚无 Content Revision 与 orphaned annotation 流程 |
 
-### 3.11 Organization
+### 3.11 Collection Organization
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
@@ -220,8 +253,14 @@
 | [x] | 用户可以创建书架 | E1 | 已实现 |
 | [x] | 用户可以把内容加入书架 | E2 | 已实现 |
 | [x] | 用户可以把内容移出书架 | E1 | 后端已支持 |
-| [-] | 用户可以自然地在主路径中使用书架和标签 | E3 | 后端有，前端接入不足 |
-| [ ] | 用户可以把标签作为浏览入口 | E3 | 未实现 |
+| [x] | 用户可以自然地在主路径中使用书架和标签 | E3 | 三类 detail 已接入标签 / 书架管理，Web 也新增整理页承接书架与标签浏览 |
+| [x] | 用户可以把标签作为浏览入口 | E3 | 整理页已支持选择 tag 后列出关联 book / manga / paper 内容 |
+| [ ] | 每个 Shelf 明确属于一个 Collection 和一个用户 | E3 | 当前 `shelves` 只有 `user_id`，没有 `collection_id` |
+| [ ] | Shelf 只能包含所属馆藏中的内容 | E3 | 当前 shelf item 可以跨 legacy library 混装，且缺内容 FK |
+| [ ] | 现有跨馆藏 Shelf 具有可审计的拆分迁移流程 | E3 | 需要按内容所属馆藏拆分；空 Shelf 需要用户选择 |
+| [ ] | 全局“我的书架”只是跨馆藏聚合视图 | E2 | 当前实现把 Shelf 本身建模成全局对象 |
+| [ ] | 全局“我的标签”只聚合有权访问的馆藏内 Tag | E2 | 当前 Tag 是实例级全局对象，尚无保留 collection context 的只读聚合 |
+| [ ] | Tag 的 Collection / User scope 已经稳定 | E3 | 当前 Tag 是实例级全局对象，目标 scope 尚待实现 |
 
 ### 3.12 Operations & Health
 
@@ -237,7 +276,7 @@
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
 | [x] | Web reference client 可用 | E2 | 已有 |
-| [x] | OPDS baseline 可用 | E2 | 已有基础目录 |
+| [-] | OPDS catalog baseline 可用 | E2 | 已有基础 feed，但 acquisition/cover 链接进入 JWT-only API，普通 OPDS 客户端无法完成下载闭环 |
 | [ ] | OPDS 搜索可用 | E3 | 未实现 |
 | [ ] | OPDS 分类导航可用 | E3 | 未实现 |
 | [ ] | 阅读器客户端兼容性经过系统验证 | E3 | 未实现 |
@@ -251,18 +290,19 @@
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
 | [x] | 用户可以登录 Web 端 | E1 | 已实现 |
-| [x] | 用户可以从 Web 端进入内容库、搜索和工作台主路径 | E1 | 新基线已提供 |
+| [x] | 用户可以从 Web 端进入馆藏、搜索和工作台主路径 | E1 | 新基线已提供 |
 | [x] | Web 端拥有统一的 app shell | E5 | 已完成第一版；当前视觉基线已统一到冷白工作台、深绿选中态和 lucide 功能图标 |
 | [x] | Web 端 shell 提供全局搜索入口 | E2 | 共享 top bar 已提供全局 query field，并跳转到 Search 页带入 query |
-| [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives；`docs/web-design.md` 已记录生成式概念、token、图标、`ContentCover` 和 QA workflow |
-| [x] | 当前 Web 页面完成统一视觉翻新 | E3 | 登录、Dashboard、书架、搜索、详情页、Reader、Workbench 已按 `artifacts/design/reader-redesign-board.png` 落地，并用 Browser 截图写入 `artifacts/redesign-qa/` |
+| [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives；规范见 [Web System](../design/web-system.md) |
+| [x] | 当前 Web 页面完成统一视觉翻新 | E3 | 登录、Dashboard、馆藏、搜索、详情页、Reader、Workbench 已完成第一版视觉收口 |
+| [ ] | Web 导航使用“馆藏 / 书架 / 搜索”的正式术语 | E1 | 当前 `/collections` 仍叫“书架”，`/organization` 才承载真实 Shelf，`/search` 导航又叫“发现” |
 | [-] | Web 端拥有统一的 loading / empty / error 表达 | E3 | 主要页面已统一，仍未覆盖所有未来页面 |
 
 ### 4.2 Home Experience
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 首页可以进入各内容库 | E1 | 已实现 |
+| [x] | 首页可以进入各馆藏 | E1 | 已实现 |
 | [x] | 首页是 dashboard，而不是简单入口页 | E3 | 已完成第一版 |
 | [-] | 首页可以展示 continue reading | E2 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
 | [x] | 首页可以展示 recent additions / activity | E2 | Dashboard 已展示 recent additions、recently opened 和阅读状态摘要，当前仍以首页 summary 为主 |
@@ -272,8 +312,9 @@
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
 | [-] | 管理员可以管理用户 | E2 | 当前 Workbench 先恢复可见性，增删改 UI 待补 |
-| [x] | 管理员可以管理内容库 | E2 | Workbench 已恢复 create / edit / scan / delete 基线 |
-| [x] | 管理员可以从已挂载目录中选择内容来源 | E2 | 已实现最小版本 |
+| [x] | 管理员可以管理馆藏 | E2 | Workbench 已有 legacy Library create / edit / scan / delete 基线 |
+| [x] | 管理员可以从已挂载目录中选择内容来源 | E2 | 已实现路径浏览、来源选择和冲突预检 |
+| [x] | 管理员可以给既有馆藏追加 / 移除来源目录 | E2 | Workbench 已接入 per-library ingestion source 创建与删除，后端会维护 primary source 并拒绝删除 |
 | [x] | 管理员可以查看 jobs | E3 | Workbench 已接入 |
 | [x] | 管理端可以查看挂载和来源健康状态 | E2 | Workbench 已展示详细 source status、可读性说明和错误信息 |
 | [-] | 管理页整体体验达到工作台级别 | E5 | Workbench 当前视觉已达到统一工作台基线，但批量导入、用户管理和更完整失败排查能力仍偏薄 |
@@ -292,15 +333,17 @@
 | [x] | 论文遵循 browse -> detail -> read | E5 | 论文 detail 和 shared reader route 都已接通 |
 | [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 书籍与论文已经统一到 detail -> dedicated reader route，漫画 reader 和整体交互细节仍待继续收敛 |
 
-### 4.5 Organization Journeys
+### 4.5 Collection Organization Journeys
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [-] | 用户可以在 Web 端管理书架 | E2 | 后端已支持，重构后前端尚未补回 |
-| [-] | 用户可以查看书架详情 | E2 | 后端已支持，重构后前端尚未补回 |
-| [ ] | 用户可以在内容主路径中使用书架动作 | E2 | 未实现 |
-| [ ] | 用户可以在内容主路径中使用标签动作 | E2 | 未实现 |
-| [ ] | 用户可以从标签开始浏览内容 | E3 | 未实现 |
+| [x] | 用户可以在 Web 端管理书架 | E2 | 整理页和 detail organization panel 已支持创建书架、加入内容和移除内容 |
+| [x] | 用户可以查看书架详情 | E2 | 整理页选择书架后会展示该书架内的 book / manga / paper 内容 |
+| [x] | 用户可以在内容主路径中使用书架动作 | E2 | Book / Manga / Paper detail 都已接入书架 membership 动作 |
+| [x] | 用户可以在内容主路径中使用标签动作 | E2 | Book / Manga / Paper detail 都已接入标签创建、加入和移除动作 |
+| [x] | 用户可以从标签开始浏览内容 | E3 | 整理页选择标签后会通过 tag items 汇总关联内容 |
+| [ ] | 用户从某个馆藏进入该馆藏的书架 | E3 | 当前书架与标签是全局独立页面 |
+| [ ] | 馆藏内书架不展示或接收其他馆藏内容 | E2 | 目标 Collection scope 尚未实现 |
 
 ---
 
@@ -308,9 +351,9 @@
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 平台契约文档已成形 | E2 | 已有 platform/interface 文档 |
+| [x] | 标准化产品与平台契约文档已成形 | E2 | 已按 product/contracts/architecture/design/delivery 分层 |
 | [-] | 内容 summary / detail 契约足够稳定供新端使用 | E5 | 仍在推进 |
-| [-] | reading continuity 契约足够稳定供新端使用 | E3 | 文档已写，接口还需收敛 |
+| [-] | Reading Memory 契约足够稳定供新端使用 | E5 | 目标模型已文档化，接口仍缺 revision、cursor、annotation 和 device |
 | [ ] | Android client readiness 达到可启动开发 | E5 | 未验证 |
 | [ ] | iOS client readiness 达到可启动开发 | E5 | 未验证 |
 | [ ] | E-reader / OPDS client readiness 达到可启动验证 | E3 | 未验证 |
