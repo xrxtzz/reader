@@ -107,7 +107,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以删除馆藏 | E1 | 已支持 |
 | [x] | 用户可以声明馆藏的默认写入能力 | E1 | legacy library writable 已接入；目标上由 Source 显式配置与实际文件系统能力最终决定 |
 | [x] | 用户可以声明馆藏的默认导入策略 | E1 | import policy 已接入；目标上 Source 可覆盖默认值 |
-| [x] | 用户可以管理谁能访问某个馆藏 | E3 | legacy library 已支持 `public/private` 可见性和账号绑定；内容、进度、书签、书架 item、内容标签和搜索都按 public 或 `library_access` 校验；非管理员看不到馆藏 `path` / `sources`；OPDS feed 对管理员不跳过该过滤。保存语义与升级说明见 [Legacy Compatibility](../contracts/legacy-compatibility.md) |
+| [x] | 用户可以管理谁能访问某个馆藏 | E3 | legacy library 已支持 `public/private` 可见性和账号绑定；内容、进度、书签、书架 item、内容标签和搜索都按 public 或 `library_access` 校验；非管理员看不到馆藏 `path` / `sources`；书籍、漫画、论文列表、搜索和 OPDS 目录对管理员都跳过 `library_access` 过滤。保存语义与升级说明见 [Legacy Compatibility](../contracts/legacy-compatibility.md) |
 | [x] | 产品文档已把 Collection / 馆藏定义为正式概念 | E1 | 已建立正式术语、领域模型和 compatibility 文档 |
 | [ ] | Web 用户文案不再把馆藏称作书架 | E1 | `/collections` 当前仍显示“书架”，与真实 Shelf 冲突 |
 | [ ] | 新版公共 API 提供正式 Collection transport | E5 | 当前仍使用 `/api/v1/libraries` 与 `library_id` |

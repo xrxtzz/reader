@@ -59,6 +59,7 @@ supersedes:
 - 无头 Chrome 实际操作：错误密码留在登录页并显示错误；馆藏列表和浏览页不显示存储路径；Workbench 只改名称时不提交授权字段，切换为指定用户可见时从空名单开始保存。
 - Workbench 新增来源后，放入该目录的新文件无需重启即被 watcher 扫描入库；来源监听开关会持久化。
 - 两个读者账号分别验证私有馆藏在列表、详情、阅读器和搜索中的可见性。
+- `TestOPDSCatalogAdminSeesPrivateLibraries` 验证：私有馆藏没有 `library_access` 记录时，管理员的书籍列表计数和 OPDS 目录都包含其中的书，普通读者两者都看不到。
 
 ## 4. 当前证据缺口
 

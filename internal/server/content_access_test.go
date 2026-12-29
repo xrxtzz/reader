@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -273,6 +275,57 @@ func TestSearchFiltersAccessBeforePagination(t *testing.T) {
 	decodeJSONResponse(t, resp, &adminResult)
 	if adminResult.Total != 9 {
 		t.Fatalf("expected admin total 9, got %s", resp.Body.String())
+	}
+}
+
+func TestOPDSCatalogAdminSeesPrivateLibraries(t *testing.T) {
+	f := newAccessFixture(t)
+	var accessRows int
+	if err := f.db.QueryRow("SELECT COUNT(*) FROM library_access WHERE library_id = ?", f.privateLib).Scan(&accessRows); err != nil {
+		t.Fatal(err)
+	}
+	if accessRows != 0 {
+		t.Fatalf("expected private library without library_access rows, got %d", accessRows)
+	}
+
+	listTotal := func(token, libraryID string) int {
+		t.Helper()
+		resp := performJSONRequest(t, f.srv, token, http.MethodGet, "/api/v1/books?library="+libraryID, nil)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("list books: expected 200, got %d: %s", resp.Code, resp.Body.String())
+		}
+		var page struct {
+			Total int `json:"total"`
+		}
+		decodeJSONResponse(t, resp, &page)
+		return page.Total
+	}
+	if got := listTotal(f.adminToken, f.privateLib); got != 1 {
+		t.Fatalf("admin book list should include the private library, got total %d", got)
+	}
+	if got := listTotal(f.readerToken, f.privateLib); got != 0 {
+		t.Fatalf("reader book list should hide the private library, got total %d", got)
+	}
+
+	feed := func(username string) string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/opds/v1.2/catalog.xml", nil)
+		req.SetBasicAuth(username, "password")
+		resp := httptest.NewRecorder()
+		f.srv.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("opds %s: expected 200, got %d: %s", username, resp.Code, resp.Body.String())
+		}
+		return resp.Body.String()
+	}
+
+	adminFeed := feed("admin")
+	if !strings.Contains(adminFeed, f.privateBook) || !strings.Contains(adminFeed, f.publicBook) {
+		t.Fatalf("admin OPDS catalog missing books: %s", adminFeed)
+	}
+	readerFeed := feed("reader")
+	if !strings.Contains(readerFeed, f.publicBook) || strings.Contains(readerFeed, f.privateBook) {
+		t.Fatalf("reader OPDS catalog access mismatch: %s", readerFeed)
 	}
 }
 

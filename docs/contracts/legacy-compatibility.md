@@ -90,7 +90,7 @@ Target 必须拆成普通 Collection projection 与 CollectionOpsDetail。兼容
 Current v1 可见性与授权名单：
 
 - `visibility = public`：所有登录用户可访问，`library_access` 中的记录不参与判断。
-- `visibility = private`：只有管理员和 `library_access` 中的用户可访问；名单为空时只有管理员可访问。
+- `visibility = private`：只有管理员和 `library_access` 中的用户可访问；名单为空时只有管理员可访问。书籍、漫画、论文列表、搜索和 OPDS 目录都按同一规则过滤，管理员不受 `library_access` 限制。
 - `POST /libraries` 默认 `public`，只写入请求里的 `access_user_ids`。
 - `PUT /libraries/{id}` 省略 `visibility` 和 `access_user_ids` 时保持原值；传入 `access_user_ids` 时整表替换。从 `public` 改为 `private` 必须同时传入 `access_user_ids`，否则返回 `400`。
 - `PUT /libraries/{id}/access` 总是整表替换授权名单，省略 `access_user_ids` 等于清空。

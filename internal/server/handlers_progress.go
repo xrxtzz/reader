@@ -340,10 +340,15 @@ func (s *Server) handleOPDSCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := s.db.Query(
-		"SELECT id, title, author, description, format, isbn, updated_at FROM books WHERE "+libraryAccessCondition("library_id")+" ORDER BY title ASC",
-		user.ID,
-	)
+	query := "SELECT id, title, author, description, format, isbn, updated_at FROM books"
+	var args []any
+	if user.Role != "admin" {
+		query += " WHERE " + libraryAccessCondition("library_id")
+		args = append(args, user.ID)
+	}
+	query += " ORDER BY title ASC"
+
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
