@@ -26,7 +26,7 @@ SELECT
     'watch_folder',
     writable,
     import_policy,
-    CASE WHEN scan_mode = 'auto' THEN 1 ELSE 0 END,
+    1,
     1,
     created_at,
     created_at

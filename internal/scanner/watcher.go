@@ -20,7 +20,9 @@ type Watcher struct {
 	jobRunner *ScanJobRunner
 	log       *slog.Logger
 	watcher   *fsnotify.Watcher
+	syncMu    sync.Mutex
 	mu        sync.Mutex
+	roots     []string
 	watched   map[string]struct{}
 	debounce  map[string]time.Time
 }
@@ -61,40 +63,107 @@ func (w *Watcher) Start() {
 }
 
 func (w *Watcher) WatchAllLibraries() {
-	rows, err := w.db.Query("SELECT " + model.LibrarySelectColumns + " FROM libraries")
+	w.Sync()
+}
+
+// Sync reconciles filesystem watches with the current libraries and sources.
+func (w *Watcher) Sync() {
+	w.syncMu.Lock()
+	defer w.syncMu.Unlock()
+
+	libs, err := w.autoLibraries()
 	if err != nil {
 		w.log.Error("watcher: failed to list libraries", "error", err)
 		return
 	}
-	defer rows.Close()
 
-	for rows.Next() {
-		lib, err := model.ScanLibraryRow(rows)
-		if err != nil {
-			continue
-		}
-		if lib.ScanMode != "auto" {
-			continue
-		}
-		roots, err := w.scanner.libraryScanRoots(lib)
+	var roots []string
+	for _, lib := range libs {
+		libRoots, err := w.watchRoots(lib)
 		if err != nil {
 			w.log.Warn("watcher: failed to resolve library sources", "library", lib.Name, "error", err)
-			continue
+			return
 		}
-		for _, root := range roots {
+		for _, root := range libRoots {
+			roots = append(roots, root)
+			w.mu.Lock()
+			_, known := w.watched[root]
+			w.mu.Unlock()
 			if err := w.watchPathRecursive(root); err != nil {
 				w.log.Warn("watcher: failed to watch", "path", root, "error", err)
-			} else {
+			} else if !known {
 				w.log.Info("watching library", "name", lib.Name, "path", root)
 			}
 		}
 	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.roots = roots
+	for path := range w.watched {
+		if withinAny(path, roots) {
+			continue
+		}
+		_ = w.watcher.Remove(path)
+		delete(w.watched, path)
+	}
 }
 
-func (w *Watcher) AddPath(path string) {
-	if err := w.watchPathRecursive(path); err != nil {
-		w.log.Warn("watcher: failed to add path", "path", path, "error", err)
+func withinAny(path string, roots []string) bool {
+	for _, root := range roots {
+		if path == root || storage.IsWithinRoot(path, root) {
+			return true
+		}
 	}
+	return false
+}
+
+func (w *Watcher) autoLibraries() ([]model.Library, error) {
+	rows, err := w.db.Query("SELECT " + model.LibrarySelectColumns + " FROM libraries WHERE scan_mode = 'auto'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var libs []model.Library
+	for rows.Next() {
+		lib, err := model.ScanLibraryRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		libs = append(libs, lib)
+	}
+	return libs, rows.Err()
+}
+
+// watchRoots returns the sources of lib that have watching enabled.
+func (w *Watcher) watchRoots(lib model.Library) ([]string, error) {
+	rows, err := w.db.Query("SELECT path, watch_enabled FROM library_sources WHERE library_id = ? ORDER BY is_primary DESC, created_at ASC", lib.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var roots []string
+	hasSources := false
+	for rows.Next() {
+		var path string
+		var enabled bool
+		if err := rows.Scan(&path, &enabled); err != nil {
+			return nil, err
+		}
+		hasSources = true
+		if enabled && strings.TrimSpace(path) != "" {
+			roots = append(roots, filepath.Clean(path))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !hasSources && strings.TrimSpace(lib.Path) != "" {
+		roots = append(roots, filepath.Clean(lib.Path))
+	}
+	return roots, nil
 }
 
 func (w *Watcher) Close() error {
@@ -111,7 +180,12 @@ func (w *Watcher) rescanLibraryContaining(filePath string) {
 
 func (w *Watcher) handleEvent(event fsnotify.Event) {
 	if event.Has(fsnotify.Create) {
-		_ = w.watchPathRecursive(event.Name)
+		w.mu.Lock()
+		tracked := withinAny(filepath.Clean(event.Name), w.roots)
+		w.mu.Unlock()
+		if tracked {
+			_ = w.watchPathRecursive(event.Name)
+		}
 	}
 	if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
 		w.unwatchPathPrefix(event.Name)
@@ -170,26 +244,14 @@ func (w *Watcher) findLibraryContaining(filePath string) (*model.Library, error)
 		return nil, err
 	}
 
-	rows, err := w.db.Query("SELECT " + model.LibrarySelectColumns + " FROM libraries")
+	libs, err := w.autoLibraries()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		lib, err := model.ScanLibraryRow(rows)
+	for i := range libs {
+		roots, err := w.watchRoots(libs[i])
 		if err != nil {
-			continue
-		}
-		if lib.ScanMode != "auto" {
-			continue
-		}
-		roots, err := w.scanner.libraryScanRoots(lib)
-		if err != nil {
-			if strings.TrimSpace(lib.Path) == "" {
-				continue
-			}
-			roots = []string{lib.Path}
+			return nil, err
 		}
 		for _, root := range roots {
 			libAbs, err := filepath.Abs(root)
@@ -197,11 +259,11 @@ func (w *Watcher) findLibraryContaining(filePath string) (*model.Library, error)
 				continue
 			}
 			if storage.IsWithinRoot(abs, libAbs) {
-				return &lib, nil
+				return &libs[i], nil
 			}
 		}
 	}
-	return nil, rows.Err()
+	return nil, nil
 }
 
 func (w *Watcher) watchPathRecursive(path string) error {

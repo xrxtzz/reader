@@ -27,6 +27,7 @@ type Server struct {
 	mediaRoots               []string
 	metadataAutoFetchDefault bool
 	onScanRequest            func(model.Library) error
+	onLibrariesChanged       func()
 }
 
 func New(db *sql.DB, authService *auth.Service, searchIdx *search.Index, metaSvc *metadata.Service) *Server {

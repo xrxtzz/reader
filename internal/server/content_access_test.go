@@ -2,10 +2,12 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -272,4 +274,49 @@ func TestSearchFiltersAccessBeforePagination(t *testing.T) {
 	if adminResult.Total != 9 {
 		t.Fatalf("expected admin total 9, got %s", resp.Body.String())
 	}
+}
+
+func TestLibraryAndSourceChangesNotifyWatcher(t *testing.T) {
+	root := t.TempDir()
+	primary, extra := filepath.Join(root, "a"), filepath.Join(root, "b")
+	for _, dir := range []string{primary, extra} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+	}
+	srv, _, token := newLibraryTestServer(t, []string{root}, nil)
+	calls := 0
+	srv.SetLibrariesChangedCallback(func() { calls++ })
+	step := func(method, path string, body any, want int) []byte {
+		t.Helper()
+		before := calls
+		resp := performJSONRequest(t, srv, token, method, path, body)
+		if resp.Code != want || calls != before+1 {
+			t.Fatalf("%s %s: status %d, notified %d: %s", method, path, resp.Code, calls-before, resp.Body.String())
+		}
+		return resp.Body.Bytes()
+	}
+
+	var lib model.Library
+	if err := json.Unmarshal(step(http.MethodPost, "/api/v1/libraries", map[string]any{"name": "L", "type": "book", "path": primary, "scan_mode": "manual"}, http.StatusCreated), &lib); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	base := "/api/v1/libraries/" + lib.ID
+	var source model.LibrarySource
+	if err := json.Unmarshal(step(http.MethodPost, base+"/sources", map[string]any{"path": extra}, http.StatusCreated), &source); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !source.WatchEnabled {
+		t.Fatalf("expected new source to enable watching by default")
+	}
+	step(http.MethodPut, base+"/sources/"+lib.Sources[0].ID, map[string]any{"watch_enabled": false}, http.StatusOK)
+	var updated model.Library
+	if err := json.Unmarshal(step(http.MethodPut, base, map[string]any{"scan_mode": "auto"}, http.StatusOK), &updated); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if updated.Sources[0].WatchEnabled {
+		t.Fatalf("expected primary source watch setting to be preserved")
+	}
+	step(http.MethodDelete, base+"/sources/"+source.ID, nil, http.StatusNoContent)
+	step(http.MethodDelete, base, nil, http.StatusNoContent)
 }

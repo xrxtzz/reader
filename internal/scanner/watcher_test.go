@@ -546,3 +546,57 @@ func waitForScannerLibraryJob(t *testing.T, database *sql.DB, libraryID string, 
 func newScannerTestLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
+
+func TestWatcherSyncFollowsSourcesAndWatchEnabled(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+	w, err := NewWatcher(database, New(database, logger, nil), nil, logger)
+	if err != nil {
+		t.Fatalf("new watcher: %v", err)
+	}
+	defer w.Close()
+	w.Start()
+	w.WatchAllLibraries()
+
+	watched := func(path string) bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		_, ok := w.watched[filepath.Clean(path)]
+		return ok
+	}
+
+	primaryPath, extraPath := t.TempDir(), t.TempDir()
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Sync",
+		Type:         model.LibraryTypeBook,
+		Path:         primaryPath,
+		ScanMode:     "auto",
+		ImportPolicy: model.ImportReference,
+	})
+	insertScannerTestLibrarySource(t, database, lib.ID, primaryPath, true)
+	insertScannerTestLibrarySource(t, database, lib.ID, extraPath, false)
+	w.Sync()
+	if !watched(primaryPath) || !watched(extraPath) {
+		t.Fatalf("expected both sources to be watched after sync")
+	}
+
+	if _, err := database.Exec("UPDATE library_sources SET watch_enabled = 0 WHERE path = ?", extraPath); err != nil {
+		t.Fatalf("disable source: %v", err)
+	}
+	w.Sync()
+	if watched(extraPath) || !watched(primaryPath) {
+		t.Fatalf("expected only the disabled source to be unwatched")
+	}
+	if found, err := w.findLibraryContaining(filepath.Join(extraPath, "a.epub")); err != nil || found != nil {
+		t.Fatalf("expected disabled source to be ignored, got %v %v", found, err)
+	}
+
+	if _, err := database.Exec("UPDATE libraries SET scan_mode = 'manual' WHERE id = ?", lib.ID); err != nil {
+		t.Fatalf("set manual: %v", err)
+	}
+	w.Sync()
+	if watched(primaryPath) {
+		t.Fatalf("expected manual library to be unwatched")
+	}
+}

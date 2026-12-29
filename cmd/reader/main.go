@@ -122,6 +122,7 @@ func main() {
 			defer watcher.Close()
 			watcher.Start()
 			watcher.WatchAllLibraries()
+			srv.SetLibrariesChangedCallback(watcher.Sync)
 		}
 	}
 

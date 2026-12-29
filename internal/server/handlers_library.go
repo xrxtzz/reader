@@ -375,6 +375,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lib.AccessUserIDs = accessUserIDs
+	s.notifyLibrariesChanged()
 
 	writeJSON(w, http.StatusCreated, lib)
 }
@@ -584,6 +585,7 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		current.AccessUserIDs, _ = s.loadLibraryAccessUserIDs(current.ID)
 	}
 	current.Sources, _ = s.loadLibrarySources(current.ID)
+	s.notifyLibrariesChanged()
 
 	writeJSON(w, http.StatusOK, current)
 }
@@ -606,6 +608,7 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.notifyLibrariesChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -760,7 +763,7 @@ func (s *Server) handleCreateLibraryIngestionSource(w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusBadRequest, errorResponse{"non-reference import_policy requires writable path"})
 		return
 	}
-	watchEnabled := lib.ScanMode == string(model.ScanModeAuto)
+	watchEnabled := true
 	if req.WatchEnabled != nil {
 		watchEnabled = *req.WatchEnabled
 	}
@@ -781,6 +784,7 @@ func (s *Server) handleCreateLibraryIngestionSource(w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to create library source"})
 		return
 	}
+	s.notifyLibrariesChanged()
 	writeJSON(w, http.StatusCreated, source)
 }
 
@@ -855,6 +859,7 @@ func (s *Server) handleUpdateLibraryIngestionSource(w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library source"})
 		return
 	}
+	s.notifyLibrariesChanged()
 	if source.IsPrimary {
 		_, err = s.db.Exec(
 			"UPDATE libraries SET path = ?, writable = ?, import_policy = ? WHERE id = ?",
@@ -898,6 +903,7 @@ func (s *Server) handleDeleteLibraryIngestionSource(w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to delete library source"})
 		return
 	}
+	s.notifyLibrariesChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1289,7 +1295,7 @@ func (s *Server) createPrimaryLibrarySource(lib model.Library) error {
 		Mode:         "watch_folder",
 		Writable:     lib.Writable,
 		ImportPolicy: lib.ImportPolicy,
-		WatchEnabled: lib.ScanMode == string(model.ScanModeAuto),
+		WatchEnabled: true,
 		IsPrimary:    true,
 		CreatedAt:    db.NowTime(),
 		UpdatedAt:    db.NowTime(),
@@ -1325,12 +1331,11 @@ func (s *Server) upsertPrimaryLibrarySource(lib model.Library) error {
 	}
 	_, err = s.db.Exec(
 		`UPDATE library_sources
-		 SET path = ?, writable = ?, import_policy = ?, watch_enabled = ?, updated_at = ?
+		 SET path = ?, writable = ?, import_policy = ?, updated_at = ?
 		 WHERE id = ?`,
 		lib.Path,
 		lib.Writable,
 		lib.ImportPolicy,
-		lib.ScanMode == string(model.ScanModeAuto),
 		db.Now(),
 		sourceID,
 	)
