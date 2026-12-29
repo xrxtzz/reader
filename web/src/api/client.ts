@@ -21,9 +21,9 @@ function isFormDataBody(body: BodyInit | null | undefined): body is FormData {
   return typeof FormData !== 'undefined' && body instanceof FormData;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(path: string, options?: RequestInit, anonymous = false): Promise<T> {
   const headers = new Headers(options?.headers);
-  const token = accessToken();
+  const token = anonymous ? null : accessToken();
 
   if (options?.body && !isFormDataBody(options.body) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -34,7 +34,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   const response = await fetch(`${BASE}${path}`, { ...options, headers });
 
-  if (response.status === 401) {
+  if (response.status === 401 && !anonymous) {
     const refreshed = await tryRefresh();
     if (refreshed) {
       const retryHeaders = new Headers(options?.headers);
@@ -409,7 +409,7 @@ export const api = {
     request<{ access_token: string; refresh_token: string; expires_in: number }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
-    }),
+    }, true),
 
   getMe: () => request<User>('/auth/me'),
   getUsers: () => request<User[]>('/users'),
@@ -429,7 +429,7 @@ export const api = {
   }) =>
     request<LibraryIngestionSource>(`/libraries/${id}/sources`, { method: 'POST', body: JSON.stringify(data) }),
   updateLibraryIngestionSource: (libraryId: string, sourceId: string, data: {
-    path?: string;
+    path: string;
     writable?: boolean;
     import_policy?: ImportPolicy;
     watch_enabled?: boolean;
@@ -458,7 +458,7 @@ export const api = {
   updateLibrary: (id: string, data: {
     name?: string;
     type?: LibraryType;
-    path?: string;
+    path: string;
     visibility?: LibraryVisibility;
     access_user_ids?: string[];
     scan_mode?: ScanMode;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Navigate } from 'react-router-dom';
+import { ApiError } from '../api/client';
 import { useAuthStore } from '../store/auth';
 
 export default function Login() {
@@ -32,7 +33,11 @@ export default function Login() {
     try {
       await login(username, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '登录失败');
+      if (err instanceof ApiError && err.status === 401) {
+        setError('用户名或密码错误');
+      } else {
+        setError(err instanceof Error ? err.message : '登录失败');
+      }
     } finally {
       setSubmitting(false);
     }
