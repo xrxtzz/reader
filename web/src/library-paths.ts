@@ -5,6 +5,7 @@ export interface LibraryPathConflictMatch {
   name: string;
   type: Library['type'];
   path: string;
+  sources?: Library['sources'];
 }
 
 export function normalizeLibraryPath(value: string): string {
@@ -54,8 +55,14 @@ export function findLibraryPathConflict(
       continue;
     }
 
-    if (pathsOverlap(normalizedPath, library.path)) {
-      return library;
+    const paths = [
+      library.path,
+      ...(library.sources?.map((source) => source.path) || []),
+    ];
+    for (const candidatePath of paths) {
+      if (pathsOverlap(normalizedPath, candidatePath)) {
+        return { ...library, path: candidatePath };
+      }
     }
   }
 

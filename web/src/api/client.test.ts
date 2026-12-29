@@ -6,6 +6,7 @@ import type {
   Job,
   JobListResponse,
   LibraryDirectoryListing,
+  LibraryIngestionSource,
   LibrarySource,
   MetadataRefreshAck,
   QuarantineEntry,
@@ -190,12 +191,15 @@ describe('api client', () => {
           name: 'Books Revised',
           type: 'book',
           path: '/media/books',
+          visibility: 'private',
+          access_user_ids: ['user-1'],
           scan_mode: 'manual',
           writable: true,
           import_policy: 'copy',
           metadata_auto_fetch: true,
           metadata_provider_order: ['google_books', 'open_library'],
           image_provider_order: ['google_books', 'open_library'],
+          metadata_apply_policy: 'fill_missing',
           created_at: '2026-04-20T00:00:00Z',
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -206,13 +210,17 @@ describe('api client', () => {
 
     const library = await api.updateLibrary('library-1', {
       name: 'Books Revised',
+      type: 'book',
       path: '/media/books',
+      visibility: 'private',
+      access_user_ids: ['user-1'],
       scan_mode: 'manual',
       writable: true,
       import_policy: 'copy',
       metadata_auto_fetch: true,
       metadata_provider_order: ['google_books', 'open_library'],
       image_provider_order: ['google_books', 'open_library'],
+      metadata_apply_policy: 'fill_missing',
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -221,18 +229,94 @@ describe('api client', () => {
       method: 'PUT',
       body: JSON.stringify({
         name: 'Books Revised',
+        type: 'book',
         path: '/media/books',
+        visibility: 'private',
+        access_user_ids: ['user-1'],
         scan_mode: 'manual',
         writable: true,
         import_policy: 'copy',
         metadata_auto_fetch: true,
         metadata_provider_order: ['google_books', 'open_library'],
         image_provider_order: ['google_books', 'open_library'],
+        metadata_apply_policy: 'fill_missing',
       }),
     });
     expect(library.name).toBe('Books Revised');
     expect(library.import_policy).toBe('copy');
     expect(library.scan_mode).toBe('manual');
+  });
+
+  it('manages library ingestion sources through per-library endpoints', async () => {
+    const created: LibraryIngestionSource = {
+      id: 'source-2',
+      library_id: 'library-1',
+      path: '/media/more-books',
+      mode: 'watch_folder',
+      writable: false,
+      import_policy: 'reference',
+      watch_enabled: true,
+      is_primary: false,
+      created_at: '2026-04-20T00:00:00Z',
+      updated_at: '2026-04-20T00:00:00Z',
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([created]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(created), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...created, watch_enabled: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    vi.stubGlobal('fetch', fetchMock);
+
+    const sources = await api.getLibraryIngestionSources('library-1');
+    const source = await api.createLibraryIngestionSource('library-1', {
+      path: '/media/more-books',
+      writable: false,
+      import_policy: 'reference',
+      watch_enabled: true,
+    });
+    const updated = await api.updateLibraryIngestionSource('library-1', 'source-2', {
+      watch_enabled: false,
+    });
+    await api.deleteLibraryIngestionSource('library-1', 'source-2');
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/libraries/library-1/sources');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/libraries/library-1/sources');
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({
+        path: '/media/more-books',
+        writable: false,
+        import_policy: 'reference',
+        watch_enabled: true,
+      }),
+    });
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/api/v1/libraries/library-1/sources/source-2');
+    expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({
+      method: 'PUT',
+      body: JSON.stringify({ watch_enabled: false }),
+    });
+    expect(fetchMock.mock.calls[3]?.[0]).toBe('/api/v1/libraries/library-1/sources/source-2');
+    expect(fetchMock.mock.calls[3]?.[1]).toMatchObject({ method: 'DELETE' });
+    expect(sources[0]?.path).toBe('/media/more-books');
+    expect(source.id).toBe('source-2');
+    expect(updated.watch_enabled).toBe(false);
   });
 
   it('fetches metadata provider catalog through the dedicated endpoint', async () => {

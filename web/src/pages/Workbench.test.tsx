@@ -62,7 +62,10 @@ const defaultMetadataCatalog: MetadataProviderCatalog = {
   ],
 };
 
-function withLibraryDefaults(library: Omit<Library, 'metadata_auto_fetch' | 'metadata_provider_order' | 'image_provider_order'> & Partial<Pick<Library, 'metadata_auto_fetch' | 'metadata_provider_order' | 'image_provider_order'>>): Library {
+function withLibraryDefaults(
+  library: Omit<Library, 'visibility' | 'metadata_auto_fetch' | 'metadata_provider_order' | 'image_provider_order' | 'metadata_apply_policy'> &
+    Partial<Pick<Library, 'visibility' | 'metadata_auto_fetch' | 'metadata_provider_order' | 'image_provider_order' | 'metadata_apply_policy'>>,
+): Library {
   const metadataProviders =
     library.type === 'paper'
       ? ['crossref']
@@ -77,9 +80,11 @@ function withLibraryDefaults(library: Omit<Library, 'metadata_auto_fetch' | 'met
         : ['google_books', 'open_library'];
 
   return {
+    visibility: 'public',
     metadata_auto_fetch: true,
     metadata_provider_order: metadataProviders,
     image_provider_order: imageProviders,
+    metadata_apply_policy: 'overwrite_unlocked',
     ...library,
   };
 }
@@ -206,12 +211,14 @@ describe('Workbench', () => {
       name: 'Duplicate',
       type: 'book',
       path: '/media/books',
+      visibility: 'public',
       scan_mode: 'manual',
       writable: false,
       import_policy: 'reference',
       metadata_auto_fetch: true,
       metadata_provider_order: ['google_books', 'open_library'],
       image_provider_order: ['google_books', 'open_library'],
+      metadata_apply_policy: 'overwrite_unlocked',
       created_at: '2026-04-20T00:00:00Z',
     });
 
@@ -223,6 +230,93 @@ describe('Workbench', () => {
 
     expect(createLibrary).not.toHaveBeenCalled();
     expect(await screen.findByText('所选路径 /media/books 与已有馆藏「Books」（/media/books）冲突。')).toBeInTheDocument();
+  });
+
+  it('adds the current mounted directory as an extra library source', async () => {
+    const initialLibraries: Library[] = [
+      withLibraryDefaults({
+        id: 'library-1',
+        name: 'Books',
+        type: 'book',
+        path: '/media/books',
+        scan_mode: 'auto',
+        writable: false,
+        import_policy: 'reference',
+        created_at: '2026-04-20T00:00:00Z',
+        sources: [
+          {
+            id: 'source-1',
+            library_id: 'library-1',
+            path: '/media/books',
+            mode: 'watch_folder',
+            writable: false,
+            import_policy: 'reference',
+            watch_enabled: true,
+            is_primary: true,
+            created_at: '2026-04-20T00:00:00Z',
+            updated_at: '2026-04-20T00:00:00Z',
+          },
+        ],
+      }),
+    ];
+    const extraSource = {
+      id: 'source-2',
+      library_id: 'library-1',
+      path: '/media/extra-books',
+      mode: 'watch_folder' as const,
+      writable: false,
+      import_policy: 'reference' as const,
+      watch_enabled: true,
+      is_primary: false,
+      created_at: '2026-04-20T00:00:00Z',
+      updated_at: '2026-04-20T00:00:00Z',
+    };
+    const updatedLibraries: Library[] = [
+      withLibraryDefaults({
+        ...initialLibraries[0],
+        sources: [
+          ...(initialLibraries[0].sources || []),
+          extraSource,
+        ],
+      }),
+    ];
+
+    vi.spyOn(api, 'getLibraries')
+      .mockResolvedValueOnce(initialLibraries)
+      .mockResolvedValueOnce(updatedLibraries);
+    vi.spyOn(api, 'getMetadataProviders').mockResolvedValue(defaultMetadataCatalog);
+    vi.spyOn(api, 'getLibrarySources').mockResolvedValue([
+      {
+        path: '/media/extra-books',
+        exists: true,
+        is_directory: true,
+        accessible: true,
+        status: 'available',
+      },
+    ]);
+    vi.spyOn(api, 'getJobs').mockResolvedValue([]);
+    vi.spyOn(api, 'getQuarantineEntries').mockResolvedValue([]);
+    vi.spyOn(api, 'getUsers').mockResolvedValue([]);
+    vi.spyOn(api, 'getLibraryDirectories').mockResolvedValue({
+      path: '/media/extra-books',
+      directories: [],
+      files: [],
+    });
+    const createSource = vi.spyOn(api, 'createLibraryIngestionSource').mockResolvedValue(extraSource);
+
+    render(<Workbench />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '添加当前目录' }));
+
+    await waitFor(() =>
+      expect(createSource).toHaveBeenCalledWith('library-1', {
+        path: '/media/extra-books',
+        writable: false,
+        import_policy: 'reference',
+        watch_enabled: true,
+      }),
+    );
+    expect(await screen.findByText('已把 /media/extra-books 加入「Books」来源。')).toBeInTheDocument();
   });
 
   it('lets admins edit an existing library and calls updateLibrary', async () => {
@@ -294,13 +388,17 @@ describe('Workbench', () => {
     await waitFor(() =>
       expect(updateLibrary).toHaveBeenCalledWith('library-1', {
         name: 'Books Revised',
+        type: 'book',
         path: '/media/books',
+        visibility: 'public',
+        access_user_ids: [],
         scan_mode: 'auto',
         writable: true,
         import_policy: 'copy',
         metadata_auto_fetch: true,
         metadata_provider_order: ['google_books', 'open_library'],
         image_provider_order: ['google_books', 'open_library'],
+        metadata_apply_policy: 'overwrite_unlocked',
       }),
     );
     expect(await screen.findByRole('button', { name: '创建馆藏' })).toBeInTheDocument();
@@ -483,12 +581,15 @@ describe('Workbench', () => {
         name: 'Books',
         type: 'book',
         path: '/media/books',
+        visibility: 'public',
+        access_user_ids: [],
         scan_mode: 'auto',
         writable: false,
         import_policy: 'reference',
         metadata_auto_fetch: false,
         metadata_provider_order: ['open_library'],
         image_provider_order: ['google_books', 'open_library'],
+        metadata_apply_policy: 'overwrite_unlocked',
       }),
     );
   });

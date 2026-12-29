@@ -8,6 +8,8 @@ import type {
   LibraryConflictErrorBody,
   LibraryDirectoryListing,
   LibrarySource,
+  LibraryVisibility,
+  MetadataApplyPolicy,
   MetadataProviderCatalog,
   MetadataProviderOption,
   QuarantineEntry,
@@ -21,6 +23,8 @@ import { useAuthStore } from '../store/auth';
 
 const importPolicies: ImportPolicy[] = ['reference', 'copy', 'move', 'hardlink'];
 const scanModes: ScanMode[] = ['auto', 'manual'];
+const libraryVisibilities: LibraryVisibility[] = ['public', 'private'];
+const metadataApplyPolicies: MetadataApplyPolicy[] = ['overwrite_unlocked', 'fill_missing'];
 const libraryTypeLabels: Record<Library['type'], string> = {
   book: '书籍',
   manga: '漫画',
@@ -36,6 +40,14 @@ const importPolicyLabels: Record<ImportPolicy, string> = {
   move: '移动',
   hardlink: '硬链接',
 };
+const libraryVisibilityLabels: Record<LibraryVisibility, string> = {
+  public: '全部用户可见',
+  private: '指定用户可见',
+};
+const metadataApplyPolicyLabels: Record<MetadataApplyPolicy, string> = {
+  overwrite_unlocked: '覆盖未锁定字段',
+  fill_missing: '只补空字段',
+};
 const userRoleLabels: Record<User['role'], string> = {
   admin: '管理员',
   user: '读者',
@@ -43,12 +55,15 @@ const userRoleLabels: Record<User['role'], string> = {
 const defaultForm = {
   name: '',
   type: 'book' as Library['type'],
+  visibility: 'public' as LibraryVisibility,
+  accessUserIds: [] as string[],
   scanMode: 'auto' as ScanMode,
   writable: false,
   importPolicy: 'reference' as ImportPolicy,
   metadataAutoFetch: false,
   metadataProviderOrder: [] as string[],
   imageProviderOrder: [] as string[],
+  metadataApplyPolicy: 'overwrite_unlocked' as MetadataApplyPolicy,
 };
 
 function isSupportedImportCandidate(libraryType: Library['type'], path: string, isDirectory: boolean) {
@@ -160,6 +175,9 @@ export default function Workbench() {
   const [uploadError, setUploadError] = useState('');
   const [uploadMessage, setUploadMessage] = useState('');
   const [jobMessage, setJobMessage] = useState('');
+  const [sourceMessage, setSourceMessage] = useState('');
+  const [sourceError, setSourceError] = useState('');
+  const [updatingSourceId, setUpdatingSourceId] = useState('');
   const [form, setForm] = useState({
     ...defaultForm,
   });
@@ -301,25 +319,32 @@ export default function Workbench() {
       if (editingLibrary) {
         await api.updateLibrary(editingLibrary.id, {
           name: form.name.trim(),
+          type: form.type,
           path: selectedPath,
+          visibility: form.visibility,
+          access_user_ids: form.accessUserIds,
           scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
           metadata_auto_fetch: form.metadataAutoFetch,
           metadata_provider_order: form.metadataProviderOrder,
           image_provider_order: form.imageProviderOrder,
+          metadata_apply_policy: form.metadataApplyPolicy,
         });
       } else {
         await api.createLibrary({
           name: form.name.trim(),
           type: form.type,
           path: selectedPath,
+          visibility: form.visibility,
+          access_user_ids: form.accessUserIds,
           scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
           metadata_auto_fetch: form.metadataAutoFetch,
           metadata_provider_order: form.metadataProviderOrder,
           image_provider_order: form.imageProviderOrder,
+          metadata_apply_policy: form.metadataApplyPolicy,
         });
       }
       setEditingLibraryId(null);
@@ -338,12 +363,15 @@ export default function Workbench() {
     setForm({
       name: library.name,
       type: library.type,
+      visibility: library.visibility,
+      accessUserIds: [...(library.access_user_ids || [])],
       scanMode: library.scan_mode,
       writable: library.writable,
       importPolicy: library.import_policy,
       metadataAutoFetch: library.metadata_auto_fetch,
       metadataProviderOrder: [...library.metadata_provider_order],
       imageProviderOrder: [...library.image_provider_order],
+      metadataApplyPolicy: library.metadata_apply_policy,
     });
     setProviderConfigOpen(true);
     setFormError('');
@@ -378,6 +406,45 @@ export default function Workbench() {
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除馆藏失败');
+    }
+  }
+
+  async function handleAddLibrarySource(library: Library) {
+    if (!selectedPath) {
+      setSourceError('请先在挂载源中选择目录');
+      return;
+    }
+    setUpdatingSourceId(`${library.id}:add`);
+    setSourceMessage('');
+    setSourceError('');
+    try {
+      await api.createLibraryIngestionSource(library.id, {
+        path: selectedPath,
+        writable: library.writable,
+        import_policy: library.import_policy,
+        watch_enabled: library.scan_mode === 'auto',
+      });
+      setSourceMessage(`已把 ${selectedPath} 加入「${library.name}」来源。`);
+      await loadData();
+    } catch (err) {
+      setSourceError(err instanceof Error ? err.message : '添加来源失败');
+    } finally {
+      setUpdatingSourceId('');
+    }
+  }
+
+  async function handleDeleteLibrarySource(library: Library, sourceId: string) {
+    setUpdatingSourceId(sourceId);
+    setSourceMessage('');
+    setSourceError('');
+    try {
+      await api.deleteLibraryIngestionSource(library.id, sourceId);
+      setSourceMessage(`已从「${library.name}」移除来源。`);
+      await loadData();
+    } catch (err) {
+      setSourceError(err instanceof Error ? err.message : '移除来源失败');
+    } finally {
+      setUpdatingSourceId('');
     }
   }
 
@@ -606,7 +673,6 @@ export default function Workbench() {
               <select
                 className="select-input"
                 value={form.type}
-                disabled={!!editingLibrary}
                 onChange={(event) => {
                   const nextType = event.target.value as Library['type'];
                   setForm((current) => ({
@@ -621,6 +687,46 @@ export default function Workbench() {
                 <option value="paper">论文</option>
               </select>
             </label>
+
+            <label className="field">
+              <span className="field-label">可见性</span>
+              <select
+                className="select-input"
+                value={form.visibility}
+                onChange={(event) => setForm((current) => ({ ...current, visibility: event.target.value as LibraryVisibility }))}
+              >
+                {libraryVisibilities.map((visibility) => (
+                  <option key={visibility} value={visibility}>{libraryVisibilityLabels[visibility]}</option>
+                ))}
+              </select>
+            </label>
+
+            <div className="field field-full">
+              <span className="field-label">可访问账号</span>
+              {users.length === 0 ? (
+                <p className="mini-empty">当前没有可绑定账号。</p>
+              ) : (
+                <div className="stack-list">
+                  {users.map((entry) => (
+                    <label key={entry.id} className="checkbox-row provider-row">
+                      <input
+                        type="checkbox"
+                        checked={form.accessUserIds.includes(entry.id)}
+                        onChange={(event) => {
+                          setForm((current) => ({
+                            ...current,
+                            accessUserIds: event.target.checked
+                              ? [...current.accessUserIds, entry.id]
+                              : current.accessUserIds.filter((id) => id !== entry.id),
+                          }));
+                        }}
+                      />
+                      <span>{entry.username} · {userRoleLabels[entry.role] || entry.role}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <label className="field field-full">
               <span className="field-label">目录路径</span>
@@ -670,6 +776,19 @@ export default function Workbench() {
                 onChange={(event) => setForm((current) => ({ ...current, metadataAutoFetch: event.target.checked }))}
               />
               <span>扫描和导入后自动抓取元数据。</span>
+            </label>
+
+            <label className="field field-full">
+              <span className="field-label">刮削写入策略</span>
+              <select
+                className="select-input"
+                value={form.metadataApplyPolicy}
+                onChange={(event) => setForm((current) => ({ ...current, metadataApplyPolicy: event.target.value as MetadataApplyPolicy }))}
+              >
+                {metadataApplyPolicies.map((policy) => (
+                  <option key={policy} value={policy}>{metadataApplyPolicyLabels[policy]}</option>
+                ))}
+              </select>
             </label>
 
             <div className="field field-full provider-summary-card">
@@ -839,11 +958,11 @@ export default function Workbench() {
               </div>
             )}
 
-            {importMessage ? <p className="muted-copy">{importMessage}</p> : null}
-            {importError ? <p className="form-error">{importError}</p> : null}
-          </div>
-        )}
-      </Panel>
+	            {importMessage ? <p className="muted-copy">{importMessage}</p> : null}
+	            {importError ? <p className="form-error">{importError}</p> : null}
+	          </div>
+	        )}
+	      </Panel>
 
       <Panel
         title="上传"
@@ -947,23 +1066,81 @@ export default function Workbench() {
 
                     <div className="workbench-library-meta">
                       <StatusBadge tone="neutral">{libraryTypeLabels[library.type]}</StatusBadge>
+                      <StatusBadge tone={library.visibility === 'public' ? 'info' : 'neutral'}>{libraryVisibilityLabels[library.visibility]}</StatusBadge>
                       <StatusBadge tone={library.scan_mode === 'auto' ? 'info' : 'neutral'}>{scanModeLabels[library.scan_mode]}</StatusBadge>
                       <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? '可写' : '只读'}</StatusBadge>
                       <StatusBadge tone="neutral">{importPolicyLabels[library.import_policy]}</StatusBadge>
                       <StatusBadge tone={library.metadata_auto_fetch ? 'info' : 'neutral'}>
                         {library.metadata_auto_fetch ? '自动元数据' : '手动元数据'}
                       </StatusBadge>
+                      <StatusBadge tone="neutral">{metadataApplyPolicyLabels[library.metadata_apply_policy]}</StatusBadge>
+                    </div>
+
+                    <div className="library-source-block">
+                      <div className="library-source-header">
+                        <span className="field-label">内容来源</span>
+                        <button
+                          type="button"
+                          className="button button-secondary button-compact"
+                          disabled={!selectedPath || updatingSourceId === `${library.id}:add`}
+                          onClick={() => void handleAddLibrarySource(library)}
+                        >
+                          {updatingSourceId === `${library.id}:add` ? '添加中…' : '添加当前目录'}
+                        </button>
+                      </div>
+                      <div className="stack-list">
+                        {(library.sources && library.sources.length > 0 ? library.sources : [{
+                          id: `${library.id}:legacy`,
+                          library_id: library.id,
+                          path: library.path,
+                          mode: 'watch_folder' as const,
+                          writable: library.writable,
+                          import_policy: library.import_policy,
+                          watch_enabled: library.scan_mode === 'auto',
+                          is_primary: true,
+                          created_at: library.created_at,
+                          updated_at: library.created_at,
+                        }]).map((source) => (
+                          <div key={source.id} className="list-row library-source-row">
+                            <div>
+                              <h3>{source.is_primary ? '主来源' : '附加来源'}</h3>
+                              <p>{source.path}</p>
+                            </div>
+                            <div className="row-meta row-actions">
+                              <StatusBadge tone={source.watch_enabled ? 'info' : 'neutral'}>
+                                {source.watch_enabled ? '监听' : '手动'}
+                              </StatusBadge>
+                              <StatusBadge tone={source.writable ? 'info' : 'neutral'}>
+                                {source.writable ? '可写' : '只读'}
+                              </StatusBadge>
+                              {!source.is_primary ? (
+                                <button
+                                  type="button"
+                                  className="button button-secondary button-compact"
+                                  disabled={updatingSourceId === source.id}
+                                  onClick={() => void handleDeleteLibrarySource(library, source.id)}
+                                >
+                                  {updatingSourceId === source.id ? '移除中…' : '移除'}
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
                     <div className="workbench-library-provider-summary">
                       <p><strong>元数据</strong><span>{providerSelectionSummary(providerCatalog?.metadata_downloaders, library.metadata_provider_order)}</span></p>
                       <p><strong>封面</strong><span>{providerSelectionSummary(providerCatalog?.image_fetchers, library.image_provider_order)}</span></p>
+                      <p><strong>账号</strong><span>{library.visibility === 'public' ? '全部用户' : `${library.access_user_ids?.length || 0} 个账号`}</span></p>
                     </div>
                   </div>
                 );
               })}
             </div>
           )}
+          {sourceMessage ? <p className="muted-copy">{sourceMessage}</p> : null}
+          {sourceError ? <p className="form-error">{sourceError}</p> : null}
         </Panel>
 
         <Panel title="导入任务" subtitle="上传、导入、扫描和元数据刷新都保留可见状态。">
