@@ -31,6 +31,9 @@ func (s *Server) handleGetProgress(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
 	contentType := chi.URLParam(r, "contentType")
 	contentID := chi.URLParam(r, "contentId")
+	if !s.requireReadingContentAccess(w, r, contentType, contentID) {
+		return
+	}
 
 	var p model.ReadingProgress
 	err := s.db.QueryRow(
@@ -56,6 +59,9 @@ func (s *Server) handleUpdateProgress(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
 	contentType := chi.URLParam(r, "contentType")
 	contentID := chi.URLParam(r, "contentId")
+	if !s.requireReadingContentAccess(w, r, contentType, contentID) {
+		return
+	}
 
 	var req updateProgressRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -89,6 +95,9 @@ func (s *Server) handleListBookmarks(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
 	contentType := chi.URLParam(r, "contentType")
 	contentID := chi.URLParam(r, "contentId")
+	if !s.requireReadingContentAccess(w, r, contentType, contentID) {
+		return
+	}
 
 	rows, err := s.db.Query(
 		"SELECT id, user_id, content_type, content_id, position, note, created_at FROM bookmarks WHERE user_id = ? AND content_type = ? AND content_id = ? ORDER BY created_at DESC",
@@ -117,6 +126,9 @@ func (s *Server) handleCreateBookmark(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
 	contentType := chi.URLParam(r, "contentType")
 	contentID := chi.URLParam(r, "contentId")
+	if !s.requireReadingContentAccess(w, r, contentType, contentID) {
+		return
+	}
 
 	var req createBookmarkRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -151,6 +163,20 @@ func (s *Server) handleDeleteBookmark(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
+	var contentType, contentID string
+	err := s.db.QueryRow("SELECT content_type, content_id FROM bookmarks WHERE id = ? AND user_id = ?", id, claims.UserID).Scan(&contentType, &contentID)
+	if err == sql.ErrNoRows {
+		writeJSON(w, http.StatusNotFound, errorResponse{"bookmark not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to delete bookmark"})
+		return
+	}
+	if !s.requireReadingContentAccess(w, r, contentType, contentID) {
+		return
+	}
+
 	result, err := s.db.Exec("DELETE FROM bookmarks WHERE id = ? AND user_id = ?", id, claims.UserID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to delete bookmark"})
@@ -168,6 +194,10 @@ func (s *Server) handleBatchGetProgress(w http.ResponseWriter, r *http.Request) 
 	claims := auth.UserFromContext(r.Context())
 	contentType := chi.URLParam(r, "contentType")
 	ids := strings.Split(r.URL.Query().Get("ids"), ",")
+	if _, ok := contentTables[contentType]; !ok {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid content type"})
+		return
+	}
 
 	if len(ids) == 0 || (len(ids) == 1 && ids[0] == "") {
 		writeJSON(w, http.StatusOK, map[string]interface{}{})
@@ -181,9 +211,12 @@ func (s *Server) handleBatchGetProgress(w http.ResponseWriter, r *http.Request) 
 		args = append(args, strings.TrimSpace(id))
 	}
 
+	accessCondition, accessArgs := accessibleContentCondition(claims, contentType, "reading_progress.content_id", true)
+	args = append(args, accessArgs...)
+
 	query := fmt.Sprintf(
-		"SELECT content_id, progress, position, is_finished FROM reading_progress WHERE user_id = ? AND content_type = ? AND content_id IN (%s)",
-		strings.Join(placeholders, ","),
+		"SELECT content_id, progress, position, is_finished FROM reading_progress WHERE user_id = ? AND content_type = ? AND content_id IN (%s) AND %s",
+		strings.Join(placeholders, ","), accessCondition,
 	)
 
 	rows, err := s.db.Query(query, args...)
@@ -233,17 +266,24 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	results, total, err := s.searchIndex.Search(q, docType, (page-1)*limit, limit)
+	var results []search.SearchResult
+	var total int
+	var err error
+	if claims.Role == "admin" {
+		results, total, err = s.searchIndex.Search(q, docType, (page-1)*limit, limit)
+	} else {
+		var allowed []string
+		allowed, err = s.accessibleSearchDocs(claims, docType)
+		if err == nil {
+			results, total, err = s.searchIndex.SearchWithin(q, docType, allowed, (page-1)*limit, limit)
+		}
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"search failed"})
 		return
 	}
 	if results == nil {
 		results = []search.SearchResult{}
-	}
-	if claims.Role != "admin" {
-		results = s.filterAccessibleSearchResults(claims.UserID, results)
-		total = len(results)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -255,37 +295,34 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) filterAccessibleSearchResults(userID string, results []search.SearchResult) []search.SearchResult {
-	if len(results) == 0 {
-		return results
-	}
-
-	filtered := make([]search.SearchResult, 0, len(results))
-	for _, result := range results {
-		libraryID, ok := s.searchResultLibraryID(result)
-		if ok && s.userCanAccessLibrary(userID, libraryID) {
-			filtered = append(filtered, result)
+func (s *Server) accessibleSearchDocs(claims *auth.Claims, docType string) ([]string, error) {
+	var docs []string
+	for _, contentType := range []string{search.DocTypeBook, search.DocTypeManga, search.DocTypePaper} {
+		if docType != "" && docType != contentType {
+			continue
+		}
+		rows, err := s.db.Query(
+			"SELECT id FROM "+contentTables[contentType]+" WHERE "+libraryAccessCondition("library_id"),
+			claims.UserID,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			docs = append(docs, contentType+":"+id)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
 		}
 	}
-	return filtered
-}
-
-func (s *Server) searchResultLibraryID(result search.SearchResult) (string, bool) {
-	var table string
-	switch result.Type {
-	case search.DocTypeBook:
-		table = "books"
-	case search.DocTypeManga:
-		table = "manga_series"
-	case search.DocTypePaper:
-		table = "papers"
-	default:
-		return "", false
-	}
-
-	var libraryID string
-	err := s.db.QueryRow("SELECT library_id FROM "+table+" WHERE id = ?", result.ID).Scan(&libraryID)
-	return libraryID, err == nil
+	return docs, nil
 }
 
 func (s *Server) handleOPDSCatalog(w http.ResponseWriter, r *http.Request) {

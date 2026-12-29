@@ -39,11 +39,11 @@ func (o *OpenLibrary) FetchByISBN(ctx context.Context, isbn string) (*BookMetada
 	}
 
 	var result struct {
-		Title         string `json:"title"`
+		Title         string   `json:"title"`
 		Publishers    []string `json:"publishers"`
-		PublishDate   string `json:"publish_date"`
-		NumberOfPages int    `json:"number_of_pages"`
-		Covers        []int  `json:"covers"`
+		PublishDate   string   `json:"publish_date"`
+		NumberOfPages int      `json:"number_of_pages"`
+		Covers        []int    `json:"covers"`
 		Authors       []struct {
 			Key string `json:"key"`
 		} `json:"authors"`

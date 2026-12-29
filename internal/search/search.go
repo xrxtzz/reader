@@ -9,6 +9,7 @@ import (
 	"github.com/blevesearch/bleve/v2/analysis/token/unicodenorm"
 	"github.com/blevesearch/bleve/v2/analysis/tokenizer/unicode"
 	"github.com/blevesearch/bleve/v2/mapping"
+	blevequery "github.com/blevesearch/bleve/v2/search/query"
 )
 
 // Document types indexed in Bleve.
@@ -68,18 +69,31 @@ func (s *Index) DeleteDoc(docType, id string) error {
 }
 
 func (s *Index) Search(query string, docType string, offset, limit int) ([]SearchResult, int, error) {
-	q := bleve.NewQueryStringQuery(query)
+	return s.search(query, docType, nil, offset, limit)
+}
 
-	req := bleve.NewSearchRequestOptions(q, limit, offset, false)
-	req.Fields = []string{"type"}
+// SearchWithin restricts matches to allowedDocs (in "type:id" form) before
+// pagination, so both the page and the total reflect only allowed documents.
+func (s *Index) SearchWithin(query string, docType string, allowedDocs []string, offset, limit int) ([]SearchResult, int, error) {
+	if len(allowedDocs) == 0 {
+		return nil, 0, nil
+	}
+	return s.search(query, docType, allowedDocs, offset, limit)
+}
 
+func (s *Index) search(query string, docType string, allowedDocs []string, offset, limit int) ([]SearchResult, int, error) {
+	var q blevequery.Query = bleve.NewQueryStringQuery(query)
 	if docType != "" {
 		typeQuery := bleve.NewTermQuery(docType)
 		typeQuery.SetField("type")
-		combined := bleve.NewConjunctionQuery(q, typeQuery)
-		req = bleve.NewSearchRequestOptions(combined, limit, offset, false)
-		req.Fields = []string{"type"}
+		q = bleve.NewConjunctionQuery(q, typeQuery)
 	}
+	if allowedDocs != nil {
+		q = bleve.NewConjunctionQuery(q, bleve.NewDocIDQuery(allowedDocs))
+	}
+
+	req := bleve.NewSearchRequestOptions(q, limit, offset, false)
+	req.Fields = []string{"type"}
 
 	res, err := s.index.Search(req)
 	if err != nil {

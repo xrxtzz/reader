@@ -97,6 +97,7 @@ func (s *Server) handleCreateShelf(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetShelf(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	var sh shelfResponse
@@ -113,31 +114,51 @@ func (s *Server) handleGetShelf(w http.ResponseWriter, r *http.Request) {
 		sh.Description = *desc
 	}
 	sh.IsPublic = isPublic == 1
+	if !sh.IsPublic && sh.UserID != claims.UserID && claims.Role != "admin" {
+		writeJSON(w, http.StatusNotFound, errorResponse{"shelf not found"})
+		return
+	}
 
-	// Load items
 	itemRows, err := s.db.Query(
 		"SELECT content_type, content_id, position FROM shelf_items WHERE shelf_id = ? ORDER BY position ASC",
 		id,
 	)
-	if err == nil {
-		defer itemRows.Close()
-		var items []shelfItemResponse
-		for itemRows.Next() {
-			var item shelfItemResponse
-			itemRows.Scan(&item.ContentType, &item.ContentID, &item.Position)
-			items = append(items, item)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
+		return
+	}
+	var stored []shelfItemResponse
+	for itemRows.Next() {
+		var item shelfItemResponse
+		if err := itemRows.Scan(&item.ContentType, &item.ContentID, &item.Position); err != nil {
+			itemRows.Close()
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
+			return
 		}
-		if items == nil {
-			items = []shelfItemResponse{}
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"shelf": sh,
-			"items": items,
-		})
+		stored = append(stored, item)
+	}
+	err = itemRows.Err()
+	itemRows.Close()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
 		return
 	}
 
-	writeJSON(w, http.StatusOK, sh)
+	items := make([]shelfItemResponse, 0, len(stored))
+	for _, item := range stored {
+		allowed, err := s.canAccessContent(claims, item.ContentType, item.ContentID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
+			return
+		}
+		if allowed {
+			items = append(items, item)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"shelf": sh,
+		"items": items,
+	})
 }
 
 func (s *Server) handleUpdateShelf(w http.ResponseWriter, r *http.Request) {
@@ -219,6 +240,9 @@ func (s *Server) handleAddShelfItem(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ContentType == "" || req.ContentID == "" {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"content_type and content_id are required"})
+		return
+	}
+	if !s.requireContentAccess(w, r, req.ContentType, req.ContentID) {
 		return
 	}
 

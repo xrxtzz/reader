@@ -33,7 +33,7 @@ type Library struct {
 	ID                    string              `json:"id"`
 	Name                  string              `json:"name"`
 	Type                  LibraryType         `json:"type"`
-	Path                  string              `json:"path"`
+	Path                  string              `json:"path,omitempty"`
 	Sources               []LibrarySource     `json:"sources,omitempty"`
 	Visibility            LibraryVisibility   `json:"visibility"`
 	AccessUserIDs         []string            `json:"access_user_ids,omitempty"`

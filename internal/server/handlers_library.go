@@ -153,6 +153,10 @@ func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 	}
 	if claims.Role == "admin" {
 		s.attachLibraryAccess(rows)
+	} else {
+		for i := range rows {
+			redactLibraryStorage(&rows[i])
+		}
 	}
 	writeJSON(w, http.StatusOK, rows)
 }
@@ -390,9 +394,17 @@ func (s *Server) handleGetLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	if claims.Role == "admin" {
 		lib.AccessUserIDs, _ = s.loadLibraryAccessUserIDs(lib.ID)
+	} else {
+		redactLibraryStorage(&lib)
 	}
 
 	writeJSON(w, http.StatusOK, lib)
+}
+
+// redactLibraryStorage hides server filesystem locations from non-admin users.
+func redactLibraryStorage(lib *model.Library) {
+	lib.Path = ""
+	lib.Sources = nil
 }
 
 func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
