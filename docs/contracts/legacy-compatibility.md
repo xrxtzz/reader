@@ -10,7 +10,7 @@ supersedes: []
 
 本文把仓库当前 `/api/v1`、Go model 与 SQLite schema 和目标产品契约明确分层。它的目的不是长期保留所有历史语义，而是在不伪称“目标能力已实现”的前提下，给出可审计、可回滚的数据与接口演进路径。
 
-> Current v1 快照基于 2026-12-29 的仓库实现。代码仍是当前行为的最终事实来源；本文中的 `/api/v2` 只代表 Target，当前 router 未实现。
+> Current v1 快照基于 2026-12-29 的仓库实现。代码仍是当前行为的最终事实来源。`/api/v2` 目前只实现了 Organization 部分（见 4.1），其余 `/api/v2` 路径仍只代表 Target。
 
 ## 1. 最重要的兼容决定
 
@@ -42,10 +42,10 @@ target collection_id == v1 library_id
 | `CollectionOpsDetail` | `Library` 中 path/source/write/scan/provider 字段 | 仅 admin/ops 暴露 |
 | `CatalogItem.collection_id` | books/manga_series/papers 的 `library_id` | 直接映射 |
 | `Shelf.owner_user_id` | `shelves.user_id` | 重命名 |
-| `Shelf.collection_id` | 无 | 必须新增并回填 |
-| `Shelf.visibility` | `shelves.is_public` | `false -> private`；`true -> collection_members`，仍受父 Collection 权限限制 |
-| `Tag.collection_id` | 无；Current v1 tag 全局 | 必须新增/拆分并回填，不能把实例级全局 tag 固化为 Target |
-| `Tag.scope` | 无 | Target 为 `personal | collection_shared` |
+| `Shelf.collection_id` | `shelves.library_id` | adapter 只改字段名；迁移见第 5 节 |
+| `Shelf.visibility` | `shelves.visibility`；v1 字段 `is_public` | v1 `false <-> private`，`true <-> collection_members`，仍受父 Collection 权限限制 |
+| `Tag.collection_id` | `tags.library_id` | adapter 只改字段名；旧全局 tag 的拆分见第 6 节 |
+| `Tag.scope` | `tags.scope` | `personal | collection_shared` |
 | `ReadingState` | `reading_progress` | 只部分映射；Current v1 无 revision/device/cursor |
 | `ContentRevision` | 无稳定公共 identity | Target locator/annotation 必须绑定；迁移时从文件指纹或派生版本建立 |
 | `locator` | `position: string` | 解析成功后转换；无法识别时保留 raw legacy value |
@@ -130,10 +130,10 @@ Current v1 按内容类型提供 `/books`、`/manga`、`/papers` 及其 detail�
 
 ### 3.3 Shelf
 
-Current v1 路径：
+v1 Shelf 路径是 4.1 中 Collection-scoped Organization 的兼容 adapter，沿用相同的访问与同馆藏校验：
 
 ```text
-GET    /shelves
+GET    /shelves?library_id=
 POST   /shelves
 GET    /shelves/{id}
 PUT    /shelves/{id}
@@ -142,30 +142,26 @@ POST   /shelves/{id}/items
 DELETE /shelves/{id}/items/{contentType}/{contentId}
 ```
 
-Current v1 storage：
+Current storage：
 
 ```text
-shelves(id, user_id, name, description, is_public, created_at)
-shelf_items(shelf_id, content_type, content_id, position)
+shelves(id, user_id, library_id, name, description, visibility, migration_status, created_at, updated_at)
+shelf_items(shelf_id, content_type, content_id, position, added_at)
 ```
 
-这意味着当前实现：
-
-- Shelf 没有 `collection_id`；
-- ShelfItem 没有到三类内容表的通用外键；
-- add item 要求 `content_type` 为 `book | manga | paper`、内容存在且调用者可访问其所属 Library；
-- add item 没有 same-collection 校验，一个 Shelf 可以混入多个 Library 的内容；
-- `GET /shelves` 会返回自己的 Shelf 与 `is_public = 1` 的 Shelf；
-- `GET /shelves/{id}` 只对 owner、管理员开放，或在 Shelf 为 public 时开放；items 只返回存在且调用者可访问的内容。
-
-这些都是 Current v1 兼容事实，不是 Target 允许的产品能力。
+- 响应保留 `id / user_id / name / description / is_public / created_at`，并新增 `library_id`。
+- `POST /shelves` 必须提供 `library_id`，否则返回 `400`；调用者必须能访问该馆藏。
+- 列表只包含 `migration_status = active`、且调用者有权访问其馆藏的 Shelf：自己的 Shelf 和其他成员 `is_public = true` 的 Shelf。管理员看不到其他用户的私有 Shelf。
+- 只有 owner 可以修改、删除和增删 item。
+- add item 要求内容存在且属于 Shelf 所在馆藏；其他馆藏内容返回 `422`，调用者无权访问的其他馆藏内容返回 `404`。
+- 重复 add 和移除不存在的 item 在 v1 中保持幂等。
 
 ### 3.4 Tag
 
-Current v1 路径：
+v1 Tag 路径同样是 Collection-scoped Organization 的兼容 adapter：
 
 ```text
-GET    /tags
+GET    /tags?library_id=
 POST   /tags
 DELETE /tags/{id}
 GET    /tags/{contentType}/{contentId}
@@ -173,18 +169,35 @@ POST   /tags/{contentType}/{contentId}
 DELETE /tags/{contentType}/{contentId}/{tagId}
 ```
 
-Current v1 `tags.name` 在整个实例内唯一，tag 本身没有 `collection_id`、scope 或 owner：
+Current storage：
 
-- 任何登录用户都能列出和创建这些全局 tag；
-- `DELETE /tags/{id}` 只允许管理员执行；
-- 读取、添加和移除内容上的 tag 要求内容存在且调用者可访问其所属 Library，任何有访问权的用户都能修改共享的 tagging。
+```text
+tags(id, library_id, scope, owner_user_id, name, normalized_name, migration_status, created_at, updated_at)
+tag_assignments(tag_id, content_type, content_id, created_at)
+```
 
-Target 要求每个 Tag 必有 Collection context，并使用：
+- 响应保留 `id / name`，并新增 `library_id` 与 `scope`。
+- `POST /tags` 必须提供 `library_id`；未提供 `scope` 时创建调用者自己的 `personal` tag。
+- 列表和内容标签只返回调用者自己的 `personal` tag 与可访问馆藏的 `collection_shared` tag。
+- 标签写入权限与 4.1 一致。给内容打其他馆藏的 tag 返回 `422`。
 
-- `collection_shared`：该 Collection 内共享；
-- `personal`：同一 Collection 内仅 owner 可见。
+#### 3.4.1 Organization 迁移待处理队列
 
-兼容层不能继续把全局 tag 直接暴露为 Target Tag。它必须按实际 assignments 所属 Collection 拆分或进入待处理队列。
+仍未完成归属的旧 Shelf 和旧 Tag 只通过 v1 兼容路径处理：
+
+```text
+GET    /organization/migration
+POST   /organization/migration/shelves/{id}     {"library_id": "..."}
+DELETE /organization/migration/shelves/{id}
+POST   /organization/migration/tags/{id}        {"library_id": "..."}   admin
+DELETE /organization/migration/tags/{id}                                admin
+```
+
+`GET` 返回 `{shelves, tags, orphans}`。`shelves` 只包含调用者自己的待处理 Shelf；`tags` 和 `orphans` 只对管理员返回。待处理项为 `{id, name, status, library_id?}`。
+
+- owner 为 `needs_owner_choice` 的 Shelf 选择一个可访问馆藏后启用；`access_conflict` 的 Shelf 只能在恢复原馆藏访问权后用原 `library_id` 启用。
+- 管理员把 `needs_scope_choice` 的 Tag 归入某个馆藏，并设为 `collection_shared`；该馆藏已有同名共享标签时返回 `409`。
+- `DELETE` 丢弃待处理项，审计表记录 `resolved` 或 `discarded`。
 
 ### 3.5 Progress 与 Bookmark
 
@@ -226,8 +239,8 @@ Current v1 progress 是 `(user_id, content_type, content_id)` 唯一行，PUT �
 | `/api/v2/collections` | `/api/v1/libraries` | 保持 ID，拆分 summary 与 ops projection |
 | `/api/v2/collections/{collection_id}` | `/api/v1/libraries/{id}` | 保持 ID，统一 Collection 字段与权限语义 |
 | `/api/v2/collections/{collection_id}/sources` | `/api/v1/libraries/{id}/sources` | 保持 Source ID，并应用 SourceMode 迁移规则 |
-| `/api/v2/collections/{collection_id}/shelves` | `/api/v1/shelves` | 先补 collection scope 与 same-collection 校验 |
-| `/api/v2/collections/{collection_id}/tags` | `/api/v1/tags` | 先补 collection context、scope 与拆分映射 |
+| `/api/v2/collections/{collection_id}/shelves` | `/api/v1/shelves` | 已实现；共享同一 Collection-scoped 存储与校验 |
+| `/api/v2/collections/{collection_id}/tags` | `/api/v1/tags` | 已实现；共享同一 Collection-scoped 存储与校验 |
 | `/api/v2/reading-memory/...` | `/api/v1/progress`、`/bookmarks` | 解析 locator，并补 revision、device、cursor 与 tombstone |
 
 兼容期原则：
@@ -238,23 +251,29 @@ Current v1 progress 是 `(user_id, content_type, content_id)` 唯一行，PUT �
 4. 新能力只在 v2 增长，不反向改变 v1 字段语义；
 5. v1 的安全缺口可以做兼容性 hardening，安全修复不受“旧行为”承诺保护。
 
+### 4.1 已实现的 `/api/v2` Organization
+
+router 已实现 [API Schema 第 9 节](./api-schema.md#9-organization-schema) 的全部 Organization 路径，并使用 3.1 的 `ErrorResponse` 和 3.2 的 `ListResponse`。过渡差异如下：
+
+- 由于 Catalog v2 尚未实现，`ContentSummary.cover_url` 和 `links` 暂时指向对应的 `/api/v1/books|manga|papers/{id}` 资源。
+- `ContentSummary` 不输出 `reading_memory`、`origin`、`metadata`；`access.can_annotate` 与 `can_sync_reading_memory` 为 `false`，`protocols` 只有 `rest`。
+- `collection_shared` 的管理权限暂由实例管理员承担，因为当前只有 admin / user 两种角色。
+- 认证失败仍沿用 v1 的 `401` 响应体。
+
 ## 5. Shelf 数据迁移
 
-### 5.1 Additive schema 阶段
+### 5.1 Schema 变更
 
-先增加 nullable `shelves.collection_id`，同时保留 `user_id`：
+迁移 `010_collection_scoped_organization.sql` 在服务启动时一次完成 schema 变更和回填。存储沿用 `library_id` 作为 Collection ID：
 
 ```text
-shelves.collection_id -> libraries.id
-shelves.user_id        -> Target owner_user_id
+shelves.library_id -> libraries.id        （Target collection_id）
+shelves.user_id    -> Target owner_user_id
+shelves.migration_status = active | needs_owner_choice | access_conflict
 ```
 
-在回填完成前：
-
-- legacy 未分配 Shelf 可以读取；
-- 不能通过 v2 创建或修改未分配 Shelf；
-- 新建 Shelf 必须显式给出 `collection_id`；
-- 新增 item 必须验证 item 所属 Library 等于 Shelf collection。
+- 只有 `active` 的 Shelf 会出现在普通 v1 / v2 接口中；待处理项只出现在 3.4.1 的队列里。
+- 新建 Shelf 必须指定馆藏，新增 item 必须属于该馆藏。
 
 ### 5.2 回填分类
 
@@ -266,60 +285,76 @@ shelves.user_id        -> Target owner_user_id
 | 多个 Collection | 按 Collection 拆分，保持各自相对顺序 |
 | 空 Shelf | 不猜测；标记 `needs_owner_choice`，由 owner 选择 Collection |
 | 存在孤儿 item | 输出审计报告并隔离该 item，不静默删除 |
-| owner 无 Collection access | 标记冲突，修正权限或移交后再迁移 |
+| owner 无 Collection access | 标记 `access_conflict`，保留该馆藏和 items；owner 恢复访问权后启用，或丢弃 |
 
-mixed shelf 拆分建议：
+mixed shelf 拆分规则：
 
 1. 按最小原始 `position` 排序各 Collection 组；
 2. 第一组保留 legacy Shelf ID，降低已有链接失效；
-3. 其余组生成新 Shelf ID，并在名称后追加 Collection 名称以避免碰撞；
-4. 保存 `legacy_shelf_id -> migrated_shelf_ids[]` 审计映射；
+3. 其余组生成新 Shelf ID，名称为 `{原名称} ({馆藏名称})`；
+4. `organization_migrations(kind, legacy_id, target_id, library_id, status)` 保存映射，状态为 `migrated | split | needs_owner_choice | access_conflict | resolved | discarded`；
 5. 每组内重新编号连续 position，但保持相对顺序；
-6. 原 `is_public = true` 映射为 `collection_members`，且仍验证访问父 Collection。
+6. 原 `is_public = true` 映射为 `collection_members`，且仍验证访问父 Collection；
+7. 旧数据没有加入时间，迁移后 item 的 `added_at` 取 Shelf 的创建时间。
 
-### 5.3 约束收紧
+孤儿 item 写入 `organization_orphans`。若某个 Shelf 的 item 全部是孤儿，它按空 Shelf 进入 `needs_owner_choice`。管理员可在 `GET /api/v1/organization/migration` 查看孤儿列表。
 
-全部回填后才执行：
+### 5.3 约束
 
-- `shelves.collection_id NOT NULL`；
-- 同 Collection 内的 Shelf name uniqueness（若产品需要）；
-- service-layer content existence 与 same-collection 校验；
-- 删除 CatalogItem 时级联清理 ShelfItem；
-- v1 add item 也必须经过相同校验，禁止重新产生 mixed shelf。
+以下约束与迁移同时生效：
 
-跨 Collection 的“我的书架”只能作为 query aggregation，不再落成无 scope 的 Shelf 行。
+- CHECK 约束保证只有 `needs_owner_choice` 的 Shelf 缺少 `library_id`；
+- service 层与数据库触发器都拒绝写入其他馆藏的 item；
+- 删除书籍、漫画或论文时，数据库触发器删除对应的 `shelf_items` 和 `tag_assignments`；
+- 删除馆藏会级联删除该馆藏下的 Shelf 和 Tag；
+- v1 adapter 复用同一校验，不会再产生 mixed shelf。
+
+跨 Collection 的“我的书架”只作为 query aggregation，不落成无 scope 的 Shelf 行。
 
 ## 6. Tag 数据迁移
 
-### 6.1 Additive schema 阶段
+### 6.1 Schema 变更
 
-Target Tag 至少需要：
+同一迁移把 `book_tags / manga_tags / paper_tags` 合并为 `tag_assignments`。`active` 的 Tag 满足：
 
 ```text
-collection_id  NOT NULL -> libraries.id
+library_id     NOT NULL -> libraries.id
 scope          NOT NULL -> personal | collection_shared
 owner_user_id  NULL for collection_shared; required for personal
 ```
 
-由于 Current v1 Tag 可以同时赋给多个 Library 的内容，不能直接给原 tag 行随意选择一个 Collection。
+旧 Tag 可以同时赋给多个馆藏的内容，因此按 assignments 所在馆藏拆分。
 
 ### 6.2 回填分类
 
-| Current tag assignment | 迁移动作 |
+| 旧 tag assignment | 迁移动作 |
 | --- | --- |
-| 只落在一个 Collection | 保留一个 tag identity，回填该 `collection_id` |
-| 落在多个 Collection | 每个 Collection 克隆一个 Target Tag，分别迁移 assignments |
-| 没有 assignment | 标记 `needs_scope_choice`，不猜测 Collection |
-| assignment 指向不存在的内容 | 输出孤儿审计，不静默计入任何 Collection |
+| 只落在一个 Collection | 保留原 ID，回填该馆藏 |
+| 落在多个 Collection | 按馆藏 ID 排序，第一组保留原 ID，其余组克隆新 ID，并把 assignments 分别迁入 |
+| 没有 assignment | 标记 `needs_scope_choice`，等待管理员在 3.4.1 中选择馆藏或丢弃 |
+| assignment 指向不存在的内容 | 写入 `organization_orphans`，不计入任何馆藏 |
 
-Current v1 没有 tag owner，默认只能安全迁为 `collection_shared`。若要迁为 `personal`，必须有额外的创建者/使用者证据或用户确认。
+旧 Tag 没有 owner，迁移出的 `active` Tag 一律为 `collection_shared`，只有管理员可以继续管理和分配。拆分映射同样记录在 `organization_migrations`。
 
-目标唯一性建议：
+`normalized_name` 为去掉两端空格并把 ASCII 字母转为小写后的名称。同一馆藏内归一化后重名的旧 Tag，除第一个外追加 ` (n)` 后缀。
+
+唯一索引：
 
 ```text
-collection_shared: UNIQUE(collection_id, scope, normalized_name)
-personal:          UNIQUE(collection_id, scope, owner_user_id, normalized_name)
+collection_shared: UNIQUE(library_id, normalized_name)
+personal:          UNIQUE(library_id, owner_user_id, normalized_name)
 ```
+
+### 6.3 回滚
+
+迁移可回滚到旧表结构，但属于有损回滚：
+
+- 已拆分的 Shelf 和 Tag 保留为多条记录，不会合并回旧对象；
+- `personal` tag 会被删除，避免私有标签变成实例级公开标签；
+- 同名共享标签会追加 ID 后缀以满足旧的全局唯一约束；
+- Shelf 孤儿关联写回原 Shelf。
+
+需要完整恢复时，应在升级前备份数据库。
 
 ## 7. Reading Memory 迁移
 
@@ -375,8 +410,8 @@ v1 `PUT /progress` 无法提供 `base_revision`。兼容期若继续接受：
 
 ### Phase 1：补 scope 与校验
 
-- Shelf 添加 nullable collection_id，开始回填；
-- Tag 添加 collection context/scope，开始拆分回填；
+- Shelf 添加 collection scope，完成回填；
+- Tag 添加 collection context/scope，完成拆分回填；
 - 所有新 organization write 执行 content existence、access 和 same-collection 校验。
 
 ### Phase 2：发布 v2 read model
@@ -394,7 +429,7 @@ v1 `PUT /progress` 无法提供 `base_revision`。兼容期若继续接受：
 
 ### Phase 4：收紧与退役
 
-- Shelf collection_id 设为非空；
+- 清理 Organization 迁移待处理队列；
 - 移除产生 global tag/mixed shelf 的旧写路径；
 - v1 写接口进入 sunset，再根据使用量决定只读或移除；
 - 数据库表是否从 libraries 物理改名另行评估，不作为产品交付前置条件。
@@ -427,7 +462,7 @@ v1 `PUT /progress` 无法提供 `base_revision`。兼容期若继续接受：
 - Shelf homogeneous/mixed/empty/orphan 四类迁移均有 fixture。
 - 迁移后所有 ShelfItem 与父 Shelf 属于同一 Collection。
 - Tag single/multi/empty/orphan 四类迁移均有 fixture。
-- 迁移后所有 Tag 必有 collection_id 与有效 scope。
+- 迁移后所有对外暴露的 Tag 必有 collection_id 与有效 scope。
 - v1 public Shelf 无法扩大父 Collection 权限。
 - legacy position 可解析与不可解析样本均保留证据。
 - v1 progress 写入会产生 v2 revision/change event。

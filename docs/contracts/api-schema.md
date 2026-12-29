@@ -2,7 +2,7 @@
 status: normative
 scope: target
 owner: platform
-last_verified: "2026-07-10"
+last_verified: "2026-12-29"
 supersedes:
   - docs/interface-schema.md
 ---
@@ -11,7 +11,7 @@ supersedes:
 
 本文定义 backend、Web 与未来独立客户端共同收敛的目标 transport schema。示例采用 TypeScript notation，便于表达字段、union 和 optionality；它不是已经生成的 OpenAPI，也不是当前 handler 返回值的逐字记录。
 
-> 状态边界：本文路径与 payload 均为 **Target `/api/v2`**，不代表当前已经实现。Current v1 接口与迁移事实只在 [Legacy Compatibility](./legacy-compatibility.md) 维护。
+> 状态边界：本文路径与 payload 均为 **Target `/api/v2`**，是否已实现及其过渡差异只由 [Legacy Compatibility](./legacy-compatibility.md) 说明。Current v1 接口与迁移事实也只在那里维护。
 
 ## 1. 设计规则
 
@@ -1218,6 +1218,10 @@ interface CreateTagRequest {
   name: string
 }
 
+interface AssignTagRequest {
+  tag_id: ID
+}
+
 interface TagAssignmentResource {
   tag_id: ID
   item: CatalogItemRef
@@ -1232,6 +1236,9 @@ interface TagAssignmentResource {
 - `collection_shared` tag 的 `owner_user_id` 为空。
 - assignment.item 必须属于 Tag 的 Collection。
 - Legacy global tag 需要按兼容契约拆分迁移，不能直接投影成合法 Target Tag。
+- `name` 去掉首尾空白后长度为 1 到 120 个字符；同一 scope 下归一化名称冲突返回 `409 already_exists`。
+- `personal` tag 只有 owner 可见、可用、可删。`collection_shared` tag 对能访问该 Collection 的用户可见；创建、分配、取消分配和删除需要该 Collection 的管理权限。
+- 重复 assign 是幂等的，返回已有 assignment。
 
 ### 9.2 Shelf
 
@@ -1288,6 +1295,11 @@ interface ReorderShelfItemsRequest {
 - ShelfItem 必须存在且属于同一个 Collection。
 - 重排是一个原子请求；列表中的每个 item 必须恰好出现一次。
 - `collection_members` 不能绕过父 Collection access。
+- `name` 规则与 Tag 相同；`visibility` 缺省为 `private`。
+- 只有 owner 能修改、删除、增删 item 和重排。其他用户的 `private` Shelf 不可见，管理员也不例外。
+- `position` 从 1 开始。缺省时追加到末尾；重复加入返回 `409 already_exists`。
+- item 属于其他 Collection 时返回 `422 cross_collection_item`；调用者无权访问 item 所在 Collection 时返回 `404 not_found`。
+- 重排列表与当前成员不一致时返回 `422 invalid_order`。
 
 ### 9.3 Organization target paths
 
@@ -1312,6 +1324,25 @@ DELETE /api/v2/collections/{collection_id}/items/{item_type}/{item_id}/tags/{tag
 GET    /api/v2/collections/{collection_id}/items/{item_type}/{item_id}/organization
 ```
 
+响应：
+
+| Endpoint | 成功响应 |
+| --- | --- |
+| `GET .../shelves` | `ListResponse<ShelfResource>` |
+| `POST .../shelves` | `201 ShelfResource` |
+| `GET .../shelves/{shelf_id}` | `ShelfDetail` |
+| `PUT .../shelves/{shelf_id}` | `ShelfResource` |
+| `POST .../shelves/{shelf_id}/items` | `201 ActionAck` |
+| `PUT .../shelves/{shelf_id}/order` | `ShelfDetail` |
+| `GET .../tags?scope=` | `ListResponse<TagResource>` |
+| `POST .../tags` | `201 TagResource` |
+| `GET .../tags/{tag_id}/items` | `ListResponse<ContentSummary>` |
+| `POST .../items/{item_type}/{item_id}/tags` | `AssignTagRequest` -> `200 TagAssignmentResource` |
+| `GET .../items/{item_type}/{item_id}/organization` | `OrganizationSummary` |
+| 全部 `DELETE` | `204` |
+
+列表使用 `page` 和 `limit`（默认 50，上限 100）。所有 Collection-scoped 路径先校验 Collection access，无法访问返回 `403`。Shelf / Tag 不属于路径中的 Collection 时返回 `404`，assign 时使用其他可访问 Collection 的 Tag 返回 `422 cross_collection_item`。
+
 跨馆藏入口使用只读 projection：
 
 ```text
@@ -1319,7 +1350,7 @@ GET /api/v2/organization/shelves?collection_id=
 GET /api/v2/organization/tags?collection_id=&scope=
 ```
 
-Projection 只返回当前用户有权看到的 Collection-scoped `ShelfResource` / `TagResource`，且每项仍携带 `collection_id`；创建、编辑、排序和 assignment 写入只走 Collection-scoped canonical path，不创建 global Shelf 或 global Tag identity。
+Projection 返回 `ListResponse`，只包含当前用户有权看到的 Collection-scoped `ShelfResource` / `TagResource`，且每项仍携带 `collection_id`；创建、编辑、排序和 assignment 写入只走 Collection-scoped canonical path，不创建 global Shelf 或 global Tag identity。
 
 ## 10. Discovery Schema
 
