@@ -51,6 +51,10 @@ func TestCollectionScopedOrganizationMigration(t *testing.T) {
 		('denied','paper','p1',1)`)
 	exec(`INSERT INTO tags (id, name) VALUES ('t1','One'), ('t2','Both'), ('t3','Unused'), ('t4','one')`)
 	exec(`INSERT INTO book_tags (book_id, tag_id) VALUES ('a1','t1'), ('a1','t2'), ('b1','t2'), ('a2','t4')`)
+	database.SetMaxOpenConns(1)
+	exec(`PRAGMA foreign_keys = OFF`)
+	exec(`INSERT INTO book_tags (book_id, tag_id) VALUES ('gone','t1')`)
+	exec(`PRAGMA foreign_keys = ON`)
 
 	if err := goose.Up(database, "migrations"); err != nil {
 		t.Fatal(err)
@@ -78,6 +82,8 @@ func TestCollectionScopedOrganizationMigration(t *testing.T) {
 	check(str(`SELECT COUNT(DISTINCT tag_id) FROM tag_assignments WHERE content_id='b1'`), "1")
 	check(str(`SELECT migration_status FROM tags WHERE id='t3'`), "needs_scope_choice")
 	check(str(`SELECT name FROM tags WHERE id='t4'`), "one (2)")
+	check(str(`SELECT content_id FROM organization_orphans WHERE kind='tag' AND legacy_id='t1'`), "gone")
+	check(str(`SELECT COUNT(*) FROM tag_assignments WHERE content_id='gone'`), "0")
 
 	if _, err := database.Exec(`INSERT INTO shelf_items (shelf_id, content_type, content_id, position) VALUES ('single','book','b1',9)`); err == nil {
 		t.Fatal("expected cross-collection shelf item to be rejected")
