@@ -1,0 +1,3 @@
+Fixture Book
+
+This file verifies TXT intake.

@@ -36,3 +36,6 @@ Thumbs.db
 
 # Config with secrets
 config.yaml
+
+# Local private sample books; never commit
+/test-libraries/
