@@ -2,7 +2,7 @@
 status: normative
 scope: implementation
 owner: platform
-last_verified: "2026-07-10"
+last_verified: "2026-12-29"
 supersedes: []
 ---
 
@@ -10,7 +10,7 @@ supersedes: []
 
 本文把仓库当前 `/api/v1`、Go model 与 SQLite schema 和目标产品契约明确分层。它的目的不是长期保留所有历史语义，而是在不伪称“目标能力已实现”的前提下，给出可审计、可回滚的数据与接口演进路径。
 
-> Current v1 快照基于 2026-07-10 的仓库实现。代码仍是当前行为的最终事实来源；本文中的 `/api/v2` 只代表 Target，当前 router 未实现。
+> Current v1 快照基于 2026-12-29 的仓库实现。代码仍是当前行为的最终事实来源；本文中的 `/api/v2` 只代表 Target，当前 router 未实现。
 
 ## 1. 最重要的兼容决定
 
@@ -83,7 +83,31 @@ Current v1 `Library` payload 混合了两类信息：
 - 普通产品信息：`id`、`name`、`type`、`visibility`；
 - admin/ops 信息：`path`、`sources`、`scan_mode`、`writable`、`import_policy`、provider order 与 apply policy。
 
+非管理员调用 `GET /libraries` 和 `GET /libraries/{id}` 时，响应不包含 `path`、`sources` 和 `access_user_ids`；`scan_mode`、`writable`、`import_policy`、provider order 与 apply policy 仍会返回。`/libraries/{id}/access` 与 `/libraries/{id}/sources` 只允许管理员使用。
+
 Target 必须拆成普通 Collection projection 与 CollectionOpsDetail。兼容 adapter 不应把 path 自动复制进普通 `/api/v2/collections` 响应。
+
+Current v1 可见性与授权名单：
+
+- `visibility = public`：所有登录用户可访问，`library_access` 中的记录不参与判断。
+- `visibility = private`：只有管理员和 `library_access` 中的用户可访问；名单为空时只有管理员可访问。
+- `POST /libraries` 默认 `public`，只写入请求里的 `access_user_ids`。
+- `PUT /libraries/{id}` 省略 `visibility` 和 `access_user_ids` 时保持原值；传入 `access_user_ids` 时整表替换。从 `public` 改为 `private` 必须同时传入 `access_user_ids`，否则返回 `400`。
+- `PUT /libraries/{id}/access` 总是整表替换授权名单，省略 `access_user_ids` 等于清空。
+- Web Workbench 编辑馆藏时只在管理员改动了可见性或授权名单后提交这两个字段。切到 `private` 时从空名单开始；切回 `public` 时清空名单。
+
+升级说明（`009_library_settings`）：
+
+- 已有馆藏全部变为 `public`，所有登录用户都可访问。历史上为全体用户写入的 `library_access` 记录保留在库中，但在 `public` 下不生效。
+- 把已有馆藏改为 `private` 时必须重新设定授权名单，不能沿用历史全员授权。
+- 新建用户不再自动获得任何馆藏的 `library_access`。新用户只能看到 `public` 馆藏，以及之后被明确加入授权名单的 `private` 馆藏。
+
+Current v1 多来源：
+
+- 扫描覆盖馆藏的全部 `library_sources`。
+- watcher 只监听 `scan_mode = auto` 馆藏中 `watch_enabled = true` 的来源。`watch_enabled` 默认开启，任一来源的变化都会触发整个馆藏重扫。
+- 通过 API 创建、修改、删除馆藏或来源后，watcher 立即同步监听范围。
+- upload 与 manual import 的写入目标仍是 primary source。
 
 SourceMode 迁移规则：
 
@@ -129,10 +153,10 @@ shelf_items(shelf_id, content_type, content_id, position)
 
 - Shelf 没有 `collection_id`；
 - ShelfItem 没有到三类内容表的通用外键；
-- add item 没有验证 content existence、Collection 归属或访问权；
-- 一个 Shelf 可以混入多个 Library 的内容；
+- add item 要求 `content_type` 为 `book | manga | paper`、内容存在且调用者可访问其所属 Library；
+- add item 没有 same-collection 校验，一个 Shelf 可以混入多个 Library 的内容；
 - `GET /shelves` 会返回自己的 Shelf 与 `is_public = 1` 的 Shelf；
-- detail 读取没有等价的 owner/public 条件保护，不能作为 Target 权限语义。
+- `GET /shelves/{id}` 只对 owner、管理员开放，或在 Shelf 为 public 时开放；items 只返回存在且调用者可访问的内容。
 
 这些都是 Current v1 兼容事实，不是 Target 允许的产品能力。
 
@@ -144,14 +168,18 @@ Current v1 路径：
 GET    /tags
 POST   /tags
 DELETE /tags/{id}
-GET    /tags/{id}/items
 GET    /tags/{contentType}/{contentId}
 POST   /tags/{contentType}/{contentId}
 DELETE /tags/{contentType}/{contentId}/{tagId}
-GET    /organization/{contentType}/{contentId}
 ```
 
-Current v1 `tags.name` 在整个实例内唯一，tag 本身没有 `collection_id`、scope 或 owner。Target 要求每个 Tag 必有 Collection context，并使用：
+Current v1 `tags.name` 在整个实例内唯一，tag 本身没有 `collection_id`、scope 或 owner：
+
+- 任何登录用户都能列出和创建这些全局 tag；
+- `DELETE /tags/{id}` 只允许管理员执行；
+- 读取、添加和移除内容上的 tag 要求内容存在且调用者可访问其所属 Library，任何有访问权的用户都能修改共享的 tagging。
+
+Target 要求每个 Tag 必有 Collection context，并使用：
 
 - `collection_shared`：该 Collection 内共享；
 - `personal`：同一 Collection 内仅 owner 可见。
@@ -173,7 +201,7 @@ DELETE /bookmarks/{id}
 
 Current v1 progress 是 `(user_id, content_type, content_id)` 唯一行，PUT 使用无条件 upsert。Bookmark 使用 `position: string`、可选 note，删除是立即硬删除。
 
-`contentType` 当前由 path/client 传入，handler 没有把它验证为稳定 enum；Web client 的 legacy union 是 `book | manga | paper`，而 Target ReadingUnitType 是 `book | manga_chapter | paper`。迁移时必须检查每条 manga 记录实际指向 series 还是 chapter，不能只做字符串重命名。
+`contentType` 只接受 legacy `book | manga | paper`，其他值返回 `400`。读写要求内容存在且调用者可访问其所属 Library：内容不存在返回 `404`，无权访问返回 `403`；batch 读取直接省略这类条目；删除 bookmark 也执行同样校验。`manga` 可以指向 series 或 chapter ID。Target ReadingUnitType 是 `book | manga_chapter | paper`。迁移时必须检查每条 manga 记录实际指向 series 还是 chapter，不能只做字符串重命名。
 
 因此当前服务端虽然可以让两个设备读到同一行，但实际是 last-write-wins，且没有：
 
@@ -186,6 +214,10 @@ Current v1 progress 是 `(user_id, content_type, content_id)` 唯一行，PUT �
 - 稳定的冲突响应。
 
 不得把“共享同一服务端数据库行”描述为完整的跨设备同步。
+
+### 3.6 Search
+
+`GET /search` 对非管理员先把匹配范围限制在可访问内容内，再分页；`total` 是可访问结果的总数。
 
 ## 4. Target `/api/v2` 与 v1 路径关系
 
@@ -345,8 +377,7 @@ v1 `PUT /progress` 无法提供 `base_revision`。兼容期若继续接受：
 
 - Shelf 添加 nullable collection_id，开始回填；
 - Tag 添加 collection context/scope，开始拆分回填；
-- 所有新 organization write 执行 content existence、access 和 same-collection 校验；
-- 修复 v1 detail/list 权限不一致。
+- 所有新 organization write 执行 content existence、access 和 same-collection 校验。
 
 ### Phase 2：发布 v2 read model
 
