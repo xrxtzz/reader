@@ -140,7 +140,7 @@ export interface Library {
   id: string;
   name: string;
   type: LibraryType;
-  path: string;
+  path?: string;
   sources?: LibraryIngestionSource[];
   visibility: LibraryVisibility;
   access_user_ids?: string[];
@@ -429,7 +429,7 @@ export const api = {
   }) =>
     request<LibraryIngestionSource>(`/libraries/${id}/sources`, { method: 'POST', body: JSON.stringify(data) }),
   updateLibraryIngestionSource: (libraryId: string, sourceId: string, data: {
-    path: string;
+    path?: string;
     writable?: boolean;
     import_policy?: ImportPolicy;
     watch_enabled?: boolean;
@@ -458,7 +458,7 @@ export const api = {
   updateLibrary: (id: string, data: {
     name?: string;
     type?: LibraryType;
-    path: string;
+    path?: string;
     visibility?: LibraryVisibility;
     access_user_ids?: string[];
     scan_mode?: ScanMode;

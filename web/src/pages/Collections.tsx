@@ -55,11 +55,7 @@ export default function Collections() {
       return libraries;
     }
     return libraries.filter((library) => {
-      return (
-        library.name.toLowerCase().includes(normalized) ||
-        library.path.toLowerCase().includes(normalized) ||
-        library.type.toLowerCase().includes(normalized)
-      );
+      return library.name.toLowerCase().includes(normalized);
     });
   }, [libraries, query]);
 
@@ -130,7 +126,6 @@ export default function Collections() {
                             <Link key={library.id} className="list-row interactive-row" to={`/libraries/${library.id}`}>
                               <div>
                                 <h3>{library.name}</h3>
-                                <p>{library.path}</p>
                               </div>
                             </Link>
                           ))}
@@ -157,7 +152,7 @@ export default function Collections() {
               <span className="field-label">筛选馆藏</span>
               <input
                 className="text-input toolbar-input"
-                placeholder="按名称或路径筛选"
+                placeholder="按名称筛选"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />

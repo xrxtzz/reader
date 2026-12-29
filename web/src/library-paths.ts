@@ -4,7 +4,7 @@ export interface LibraryPathConflictMatch {
   id: string;
   name: string;
   type: Library['type'];
-  path: string;
+  path?: string;
   sources?: Library['sources'];
 }
 
@@ -56,7 +56,7 @@ export function findLibraryPathConflict(
     }
 
     const paths = [
-      library.path,
+      library.path ?? '',
       ...(library.sources?.map((source) => source.path) || []),
     ];
     for (const candidatePath of paths) {
@@ -70,7 +70,7 @@ export function findLibraryPathConflict(
 }
 
 export function describeLibraryPathConflict(path: string, conflict: LibraryPathConflictMatch): string {
-  return `所选路径 ${normalizeLibraryPath(path)} 与已有馆藏「${conflict.name}」（${normalizeLibraryPath(conflict.path)}）冲突。`;
+  return `所选路径 ${normalizeLibraryPath(path)} 与已有馆藏「${conflict.name}」（${normalizeLibraryPath(conflict.path ?? '')}）冲突。`;
 }
 
 export function findSourceRootForPath(path: string, roots: Array<{ path: string }>): string {
