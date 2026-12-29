@@ -817,7 +817,6 @@ func (s *Scanner) cleanupMissingManga(libraryID string, seenSeriesIDs, seenChapt
 func (s *Scanner) purgeContentState(contentType, contentID string) {
 	_, _ = s.db.Exec("DELETE FROM reading_progress WHERE content_type = ? AND content_id = ?", contentType, contentID)
 	_, _ = s.db.Exec("DELETE FROM bookmarks WHERE content_type = ? AND content_id = ?", contentType, contentID)
-	_, _ = s.db.Exec("DELETE FROM shelf_items WHERE content_type = ? AND content_id = ?", contentType, contentID)
 }
 
 func (s *Scanner) fetchPaperMetadataAsync(lib model.Library, paperID, doi, title string) {

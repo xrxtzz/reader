@@ -2,17 +2,20 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/xrxtzz/reader/internal/auth"
 )
+
+// v1 shelf routes are a compatibility surface over the Collection-scoped model.
 
 type shelfResponse struct {
 	ID          string `json:"id"`
 	UserID      string `json:"user_id"`
+	LibraryID   string `json:"library_id"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	IsPublic    bool   `json:"is_public"`
@@ -25,156 +28,103 @@ type shelfItemResponse struct {
 	Position    int    `json:"position"`
 }
 
-func (s *Server) handleListShelves(w http.ResponseWriter, r *http.Request) {
-	claims := auth.UserFromContext(r.Context())
+func toShelfResponse(sh shelfResource) shelfResponse {
+	return shelfResponse{
+		ID:          sh.ID,
+		UserID:      sh.OwnerUserID,
+		LibraryID:   sh.CollectionID,
+		Name:        sh.Name,
+		Description: sh.Description,
+		IsPublic:    sh.Visibility == shelfMembers,
+		CreatedAt:   sh.CreatedAt.UTC().Format(time.RFC3339),
+	}
+}
 
-	rows, err := s.db.Query(
-		"SELECT id, user_id, name, description, is_public, created_at FROM shelves WHERE user_id = ? OR is_public = 1 ORDER BY created_at DESC",
-		claims.UserID,
-	)
+func (s *Server) writeV1OrgError(w http.ResponseWriter, err error) {
+	oe := asOrgError(err)
+	if oe.status >= 500 {
+		s.log.Error("organization request failed", "error", err)
+	}
+	writeJSON(w, oe.status, errorResponse{oe.message})
+}
+
+func legacyVisibility(isPublic bool) string {
+	if isPublic {
+		return shelfMembers
+	}
+	return shelfPrivate
+}
+
+func (s *Server) handleListShelves(w http.ResponseWriter, r *http.Request) {
+	shelves, err := s.listShelves(auth.UserFromContext(r.Context()), r.URL.Query().Get("library_id"))
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to list shelves"})
+		s.writeV1OrgError(w, err)
 		return
 	}
-	defer rows.Close()
-
-	var shelves []shelfResponse
-	for rows.Next() {
-		var sh shelfResponse
-		var desc *string
-		var isPublic int
-		rows.Scan(&sh.ID, &sh.UserID, &sh.Name, &desc, &isPublic, &sh.CreatedAt)
-		if desc != nil {
-			sh.Description = *desc
-		}
-		sh.IsPublic = isPublic == 1
-		shelves = append(shelves, sh)
+	out := make([]shelfResponse, 0, len(shelves))
+	for _, sh := range shelves {
+		out = append(out, toShelfResponse(sh))
 	}
-	if shelves == nil {
-		shelves = []shelfResponse{}
-	}
-
-	writeJSON(w, http.StatusOK, shelves)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleCreateShelf(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
-
 	var req struct {
+		LibraryID   string `json:"library_id"`
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		IsPublic    bool   `json:"is_public"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
-		writeJSON(w, http.StatusBadRequest, errorResponse{"name is required"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
 		return
 	}
-
-	isPublic := 0
-	if req.IsPublic {
-		isPublic = 1
+	if req.LibraryID == "" {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"library_id is required"})
+		return
 	}
-
-	sh := shelfResponse{
-		ID:          uuid.New().String(),
-		UserID:      claims.UserID,
-		Name:        req.Name,
-		Description: req.Description,
-		IsPublic:    req.IsPublic,
-		CreatedAt:   time.Now().Format(time.RFC3339),
+	if err := s.requireCollection(claims, req.LibraryID); err != nil {
+		s.writeV1OrgError(w, err)
+		return
 	}
-
-	_, err := s.db.Exec(
-		"INSERT INTO shelves (id, user_id, name, description, is_public, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		sh.ID, sh.UserID, sh.Name, sh.Description, isPublic, sh.CreatedAt,
-	)
+	sh, err := s.createShelf(claims, req.LibraryID, req.Name, req.Description, legacyVisibility(req.IsPublic))
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to create shelf"})
+		s.writeV1OrgError(w, err)
 		return
 	}
+	writeJSON(w, http.StatusCreated, toShelfResponse(sh))
+}
 
-	writeJSON(w, http.StatusCreated, sh)
+func (s *Server) writeV1ShelfDetail(w http.ResponseWriter, sh shelfResource) {
+	rows, err := shelfItemRows(s.db, sh.ID)
+	if err != nil {
+		s.writeV1OrgError(w, err)
+		return
+	}
+	items := make([]shelfItemResponse, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, shelfItemResponse{ContentType: row.ref.Type, ContentID: row.ref.ID, Position: row.position})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"shelf": toShelfResponse(sh), "items": items})
 }
 
 func (s *Server) handleGetShelf(w http.ResponseWriter, r *http.Request) {
-	claims := auth.UserFromContext(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var sh shelfResponse
-	var desc *string
-	var isPublic int
-	err := s.db.QueryRow(
-		"SELECT id, user_id, name, description, is_public, created_at FROM shelves WHERE id = ?", id,
-	).Scan(&sh.ID, &sh.UserID, &sh.Name, &desc, &isPublic, &sh.CreatedAt)
+	sh, err := s.getShelf(auth.UserFromContext(r.Context()), "", chi.URLParam(r, "id"))
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"shelf not found"})
+		s.writeV1OrgError(w, err)
 		return
 	}
-	if desc != nil {
-		sh.Description = *desc
-	}
-	sh.IsPublic = isPublic == 1
-	if !sh.IsPublic && sh.UserID != claims.UserID && claims.Role != "admin" {
-		writeJSON(w, http.StatusNotFound, errorResponse{"shelf not found"})
-		return
-	}
-
-	itemRows, err := s.db.Query(
-		"SELECT content_type, content_id, position FROM shelf_items WHERE shelf_id = ? ORDER BY position ASC",
-		id,
-	)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
-		return
-	}
-	var stored []shelfItemResponse
-	for itemRows.Next() {
-		var item shelfItemResponse
-		if err := itemRows.Scan(&item.ContentType, &item.ContentID, &item.Position); err != nil {
-			itemRows.Close()
-			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
-			return
-		}
-		stored = append(stored, item)
-	}
-	err = itemRows.Err()
-	itemRows.Close()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
-		return
-	}
-
-	items := make([]shelfItemResponse, 0, len(stored))
-	for _, item := range stored {
-		allowed, err := s.canAccessContent(claims, item.ContentType, item.ContentID)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to get shelf items"})
-			return
-		}
-		if allowed {
-			items = append(items, item)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"shelf": sh,
-		"items": items,
-	})
+	s.writeV1ShelfDetail(w, sh)
 }
 
 func (s *Server) handleUpdateShelf(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var ownerID string
-	if err := s.db.QueryRow("SELECT user_id FROM shelves WHERE id = ?", id).Scan(&ownerID); err != nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"shelf not found"})
+	sh, err := s.ownedShelf(claims, "", chi.URLParam(r, "id"))
+	if err != nil {
+		s.writeV1OrgError(w, err)
 		return
 	}
-	if ownerID != claims.UserID && claims.Role != "admin" {
-		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
-		return
-	}
-
 	var req struct {
 		Name        *string `json:"name"`
 		Description *string `json:"description"`
@@ -184,56 +134,38 @@ func (s *Server) handleUpdateShelf(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
 		return
 	}
-
-	if req.Name != nil {
-		s.db.Exec("UPDATE shelves SET name = ? WHERE id = ?", *req.Name, id)
-	}
-	if req.Description != nil {
-		s.db.Exec("UPDATE shelves SET description = ? WHERE id = ?", *req.Description, id)
-	}
+	var visibility *string
 	if req.IsPublic != nil {
-		v := 0
-		if *req.IsPublic {
-			v = 1
-		}
-		s.db.Exec("UPDATE shelves SET is_public = ? WHERE id = ?", v, id)
+		v := legacyVisibility(*req.IsPublic)
+		visibility = &v
 	}
-
-	s.handleGetShelf(w, r)
+	updated, err := s.updateShelf(claims, sh, req.Name, req.Description, visibility)
+	if err != nil {
+		s.writeV1OrgError(w, err)
+		return
+	}
+	s.writeV1ShelfDetail(w, updated)
 }
 
 func (s *Server) handleDeleteShelf(w http.ResponseWriter, r *http.Request) {
-	claims := auth.UserFromContext(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var ownerID string
-	if err := s.db.QueryRow("SELECT user_id FROM shelves WHERE id = ?", id).Scan(&ownerID); err != nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"shelf not found"})
+	sh, err := s.ownedShelf(auth.UserFromContext(r.Context()), "", chi.URLParam(r, "id"))
+	if err == nil {
+		err = s.deleteShelf(sh)
+	}
+	if err != nil {
+		s.writeV1OrgError(w, err)
 		return
 	}
-	if ownerID != claims.UserID && claims.Role != "admin" {
-		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
-		return
-	}
-
-	s.db.Exec("DELETE FROM shelves WHERE id = ?", id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleAddShelfItem(w http.ResponseWriter, r *http.Request) {
 	claims := auth.UserFromContext(r.Context())
-	id := chi.URLParam(r, "id")
-
-	var ownerID string
-	if err := s.db.QueryRow("SELECT user_id FROM shelves WHERE id = ?", id).Scan(&ownerID); err != nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"shelf not found"})
+	sh, err := s.ownedShelf(claims, "", chi.URLParam(r, "id"))
+	if err != nil {
+		s.writeV1OrgError(w, err)
 		return
 	}
-	if ownerID != claims.UserID && claims.Role != "admin" {
-		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
-		return
-	}
-
 	var req struct {
 		ContentType string `json:"content_type"`
 		ContentID   string `json:"content_id"`
@@ -242,44 +174,26 @@ func (s *Server) handleAddShelfItem(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"content_type and content_id are required"})
 		return
 	}
-	if !s.requireContentAccess(w, r, req.ContentType, req.ContentID) {
+	err = s.addShelfItem(claims, sh, catalogItemRef{Type: req.ContentType, ID: req.ContentID}, nil)
+	var oe *orgError
+	if err != nil && !(errors.As(err, &oe) && oe.code == "already_exists") {
+		s.writeV1OrgError(w, err)
 		return
 	}
-
-	var maxPos int
-	s.db.QueryRow("SELECT COALESCE(MAX(position), 0) FROM shelf_items WHERE shelf_id = ?", id).Scan(&maxPos)
-
-	_, err := s.db.Exec(
-		"INSERT OR IGNORE INTO shelf_items (shelf_id, content_type, content_id, position) VALUES (?, ?, ?, ?)",
-		id, req.ContentType, req.ContentID, maxPos+1,
-	)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to add item"})
-		return
-	}
-
-	writeJSON(w, http.StatusCreated, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusCreated, actionOK)
 }
 
 func (s *Server) handleRemoveShelfItem(w http.ResponseWriter, r *http.Request) {
-	claims := auth.UserFromContext(r.Context())
-	shelfID := chi.URLParam(r, "id")
-	contentType := chi.URLParam(r, "contentType")
-	contentID := chi.URLParam(r, "contentId")
-
-	var ownerID string
-	if err := s.db.QueryRow("SELECT user_id FROM shelves WHERE id = ?", shelfID).Scan(&ownerID); err != nil {
-		writeJSON(w, http.StatusNotFound, errorResponse{"shelf not found"})
+	sh, err := s.ownedShelf(auth.UserFromContext(r.Context()), "", chi.URLParam(r, "id"))
+	if err == nil {
+		err = s.removeShelfItem(sh, catalogItemRef{Type: chi.URLParam(r, "contentType"), ID: chi.URLParam(r, "contentId")})
+		if err != nil && asOrgError(err).status == http.StatusNotFound {
+			err = nil
+		}
+	}
+	if err != nil {
+		s.writeV1OrgError(w, err)
 		return
 	}
-	if ownerID != claims.UserID && claims.Role != "admin" {
-		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
-		return
-	}
-
-	s.db.Exec(
-		"DELETE FROM shelf_items WHERE shelf_id = ? AND content_type = ? AND content_id = ?",
-		shelfID, contentType, contentID,
-	)
 	w.WriteHeader(http.StatusNoContent)
 }

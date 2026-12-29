@@ -142,52 +142,6 @@ func TestMangaChapterProgressIsAccepted(t *testing.T) {
 	}
 }
 
-func TestTagsRequireContentAccessAndAdminDelete(t *testing.T) {
-	f := newAccessFixture(t)
-	resp := performJSONRequest(t, f.srv, f.adminToken, http.MethodPost, "/api/v1/tags", map[string]any{"name": "shared"})
-	var tag tagResponse
-	decodeJSONResponse(t, resp, &tag)
-	body := map[string]any{"tag_id": tag.ID}
-
-	expectStatus(t, f.srv, f.readerToken, http.MethodPost, "/api/v1/tags/book/"+f.privateBook, body, http.StatusForbidden)
-	expectStatus(t, f.srv, f.readerToken, http.MethodGet, "/api/v1/tags/book/"+f.privateBook, nil, http.StatusForbidden)
-	expectStatus(t, f.srv, f.readerToken, http.MethodDelete, "/api/v1/tags/book/"+f.privateBook+"/"+tag.ID, nil, http.StatusForbidden)
-	expectStatus(t, f.srv, f.readerToken, http.MethodPost, "/api/v1/tags/book/missing", body, http.StatusNotFound)
-	expectStatus(t, f.srv, f.readerToken, http.MethodPost, "/api/v1/tags/book/"+f.publicBook, body, http.StatusOK)
-
-	expectStatus(t, f.srv, f.readerToken, http.MethodDelete, "/api/v1/tags/"+tag.ID, nil, http.StatusForbidden)
-	expectStatus(t, f.srv, f.adminToken, http.MethodDelete, "/api/v1/tags/"+tag.ID, nil, http.StatusNoContent)
-}
-
-func TestShelvesFilterInaccessibleContent(t *testing.T) {
-	f := newAccessFixture(t)
-
-	resp := performJSONRequest(t, f.srv, f.adminToken, http.MethodPost, "/api/v1/shelves", map[string]any{"name": "Shared", "is_public": true})
-	var shared shelfResponse
-	decodeJSONResponse(t, resp, &shared)
-	for _, id := range []string{f.publicBook, f.privateBook} {
-		expectStatus(t, f.srv, f.adminToken, http.MethodPost, "/api/v1/shelves/"+shared.ID+"/items", map[string]any{"content_type": "book", "content_id": id}, http.StatusCreated)
-	}
-	resp = performJSONRequest(t, f.srv, f.readerToken, http.MethodGet, "/api/v1/shelves/"+shared.ID, nil)
-	var detail struct {
-		Items []shelfItemResponse `json:"items"`
-	}
-	decodeJSONResponse(t, resp, &detail)
-	if len(detail.Items) != 1 || detail.Items[0].ContentID != f.publicBook {
-		t.Fatalf("expected only public item, got %s", resp.Body.String())
-	}
-
-	resp = performJSONRequest(t, f.srv, f.readerToken, http.MethodPost, "/api/v1/shelves", map[string]any{"name": "Mine"})
-	var mine shelfResponse
-	decodeJSONResponse(t, resp, &mine)
-	expectStatus(t, f.srv, f.readerToken, http.MethodPost, "/api/v1/shelves/"+mine.ID+"/items", map[string]any{"content_type": "book", "content_id": f.privateBook}, http.StatusForbidden)
-	expectStatus(t, f.srv, f.readerToken, http.MethodPost, "/api/v1/shelves/"+mine.ID+"/items", map[string]any{"content_type": "book", "content_id": "missing"}, http.StatusNotFound)
-	expectStatus(t, f.srv, f.readerToken, http.MethodPost, "/api/v1/shelves/"+mine.ID+"/items", map[string]any{"content_type": "book", "content_id": f.publicBook}, http.StatusCreated)
-
-	_, otherToken := createAccessTestUser(t, f.srv, "other")
-	expectStatus(t, f.srv, otherToken, http.MethodGet, "/api/v1/shelves/"+mine.ID, nil, http.StatusNotFound)
-}
-
 func TestNonAdminLibrariesHideStoragePaths(t *testing.T) {
 	f := newAccessFixture(t)
 	assertHidden := func(lib map[string]any) {

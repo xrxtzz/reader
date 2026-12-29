@@ -141,26 +141,35 @@ async function scanLibrary(library) {
   throw new Error(`scan job did not finish for ${library.name}`);
 }
 
-async function createTagAndShelf(contentType, contentId) {
+async function createTagAndShelf(library, contentType, contentId) {
   const suffix = `${contentType}-${Date.now()}`;
-  const tag = await request('POST', '/api/v1/tags', { name: `e2e-${suffix}` });
-  await request('POST', `/api/v1/tags/${contentType}/${contentId}`, { tag_id: tag.id });
-  const shelf = await request('POST', '/api/v1/shelves', { name: `e2e-${suffix}` });
-  await request('POST', `/api/v1/shelves/${shelf.id}/items`, { content_type: contentType, content_id: contentId });
+  const base = `/api/v2/collections/${library.id}`;
+  const item = { type: contentType, id: contentId };
+  const itemPath = `${base}/items/${contentType}/${contentId}`;
 
-  const tags = await request('GET', `/api/v1/tags/${contentType}/${contentId}`);
-  if (!tags.some((item) => item.id === tag.id)) {
-    throw new Error(`${contentType} tag was not attached`);
+  const tag = await request('POST', `${base}/tags`, { name: `e2e-${suffix}`, scope: 'personal' });
+  await request('POST', `${itemPath}/tags`, { tag_id: tag.id });
+  const shelf = await request('POST', `${base}/shelves`, { name: `e2e-${suffix}` });
+  await request('POST', `${base}/shelves/${shelf.id}/items`, { item });
+
+  const organization = await request('GET', `${itemPath}/organization`);
+  if (!organization.tags.some((entry) => entry.id === tag.id) || !organization.shelves.some((entry) => entry.id === shelf.id)) {
+    throw new Error(`${contentType} tag/shelf missing from organization summary: ${JSON.stringify(organization)}`);
   }
-  const shelfDetail = await request('GET', `/api/v1/shelves/${shelf.id}`);
-  if (!shelfDetail.items.some((item) => item.content_type === contentType && item.content_id === contentId)) {
-    throw new Error(`${contentType} item was not added to shelf`);
+  const detail = await request('GET', `${base}/shelves/${shelf.id}`);
+  if (detail.items[0]?.item.id !== contentId || !detail.items[0].item.title || detail.items[0].item.collection_id !== library.id) {
+    throw new Error(`${contentType} shelf summary missing: ${JSON.stringify(detail)}`);
   }
-  await request('DELETE', `/api/v1/shelves/${shelf.id}/items/${contentType}/${contentId}`);
-  await request('DELETE', `/api/v1/tags/${contentType}/${contentId}/${tag.id}`);
-  await request('DELETE', `/api/v1/shelves/${shelf.id}`);
-  await request('DELETE', `/api/v1/tags/${tag.id}`);
-  check(`ORG ${contentType}`, `tag/shelf create, attach, detach`);
+  const tagged = await request('GET', `${base}/tags/${tag.id}/items`);
+  if (tagged.data[0]?.id !== contentId) {
+    throw new Error(`${contentType} tag items missing: ${JSON.stringify(tagged)}`);
+  }
+
+  await request('DELETE', `${base}/shelves/${shelf.id}/items/${contentType}/${contentId}`);
+  await request('DELETE', `${itemPath}/tags/${tag.id}`);
+  await request('DELETE', `${base}/shelves/${shelf.id}`);
+  await request('DELETE', `${base}/tags/${tag.id}`);
+  check(`ORG ${contentType}`, `collection tag/shelf create, attach, detach`);
 }
 
 function contentTitle(payload) {
@@ -245,7 +254,7 @@ async function testBooks(library) {
   await request('DELETE', `/api/v1/bookmarks/${bookmark.id}`);
   check('CONT-02 bookmark API', 'create/list/delete');
 
-  await createTagAndShelf('book', book.id);
+  await createTagAndShelf(library, 'book', book.id);
   await assertUnauthorizedUpdateBlocked(library, `/api/v1/books/${book.id}`, { title: 'Unauthorized update' });
   return { ...book, title };
 }
@@ -284,7 +293,7 @@ async function testPapers(library) {
   }
   check('CONT-01 paper progress API', `${progress.progress}`);
 
-  await createTagAndShelf('paper', paper.id);
+  await createTagAndShelf(library, 'paper', paper.id);
   await request('GET', `/api/v1/papers/${paper.id}/citations`);
   check('DETAIL-P-01 paper citations API', 'list citations');
   await assertUnauthorizedUpdateBlocked(library, `/api/v1/papers/${paper.id}`, { title: 'Unauthorized update' });
@@ -328,7 +337,7 @@ async function testManga(library) {
   }
   check('READ-M-01 manga pages API', `${pages.page_count} pages`);
 
-  await createTagAndShelf('manga', series.id);
+  await createTagAndShelf(library, 'manga', series.id);
   await assertUnauthorizedUpdateBlocked(library, `/api/v1/manga/${series.id}`, { title: 'Unauthorized update' });
   return { ...series, title };
 }

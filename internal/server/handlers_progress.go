@@ -211,7 +211,7 @@ func (s *Server) handleBatchGetProgress(w http.ResponseWriter, r *http.Request) 
 		args = append(args, strings.TrimSpace(id))
 	}
 
-	accessCondition, accessArgs := accessibleContentCondition(claims, contentType, "reading_progress.content_id", true)
+	accessCondition, accessArgs := accessibleContentCondition(claims, contentType, "reading_progress.content_id")
 	args = append(args, accessArgs...)
 
 	query := fmt.Sprintf(
