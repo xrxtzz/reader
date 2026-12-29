@@ -32,7 +32,12 @@ export default function Login() {
     try {
       await login(username, password);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '登录失败');
+      const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status?: number }).status) : 0;
+      if (status === 401) {
+        setError('用户名或密码不正确');
+      } else {
+        setError(err instanceof Error ? err.message : '登录失败');
+      }
     } finally {
       setSubmitting(false);
     }

@@ -28,25 +28,27 @@ describe('Dashboard', () => {
   });
 
   it('shows recent additions without verbose dashboard copy', async () => {
-    vi.spyOn(api, 'getBooks').mockResolvedValue({
-      data: [
+    vi.spyOn(api, 'getDashboard').mockResolvedValue({
+      continue_reading: [],
+      recent_additions: [
         {
           id: 'book-1',
-          library_id: 'library-1',
+          type: 'book',
           title: 'Recent Fixture',
-          author: 'A. Reader',
+          subtitle: 'A. Reader',
+          library_id: 'library-1',
+          library_name: 'Books',
           format: 'epub',
-          file_size: 1024,
+          resume_href: '/books/book-1/read',
+          detail_href: '/books/book-1',
           added_at: '2026-04-20T00:00:00Z',
         },
       ],
-      total: 1,
-      page: 1,
-      limit: 12,
+      recent_opened: [],
+      totals: { book: 1, manga: 0, paper: 0 },
+      active_count: 0,
+      finished_count: 0,
     });
-    vi.spyOn(api, 'getMangaList').mockResolvedValue([]);
-    vi.spyOn(api, 'getPapers').mockResolvedValue([]);
-    vi.spyOn(api, 'getBatchProgress').mockResolvedValue({});
 
     render(
       <MemoryRouter>
@@ -60,66 +62,68 @@ describe('Dashboard', () => {
   });
 
   it('shows continue reading entries for EPUB, PDF, and TXT books with saved progress', async () => {
-    vi.spyOn(api, 'getLibraries').mockResolvedValue([]);
-    vi.spyOn(api, 'getJobs').mockResolvedValue([]);
-    vi.spyOn(api, 'getMangaList').mockResolvedValue([]);
-    vi.spyOn(api, 'getPapers').mockResolvedValue([]);
-    vi.spyOn(api, 'getBooks').mockResolvedValue({
-      data: [
+    vi.spyOn(api, 'getDashboard').mockResolvedValue({
+      continue_reading: [
         {
           id: 'book-1',
-          library_id: 'library-1',
+          type: 'book',
           title: 'EPUB Fixture',
-          author: 'A. Reader',
+          subtitle: 'A. Reader',
+          library_id: 'library-1',
           format: 'epub',
-          file_size: 1024,
-          added_at: '2026-04-20T00:00:00Z',
+          resume_href: '/books/book-1/read',
+          detail_href: '/books/book-1',
+          progress: {
+            content_type: 'book',
+            content_id: 'book-1',
+            progress: 0.42,
+            position: '{"kind":"epub_cfi","cfi":"epubcfi(/6/2[chapter]!/4/2/8)"}',
+            is_finished: false,
+            updated_at: '2026-04-20T08:00:00Z',
+          },
         },
         {
           id: 'book-2',
-          library_id: 'library-1',
+          type: 'book',
           title: 'PDF Fixture',
-          author: 'Another Reader',
+          subtitle: 'Another Reader',
+          library_id: 'library-1',
           format: 'pdf',
-          file_size: 2048,
-          added_at: '2026-04-20T00:00:00Z',
+          resume_href: '/books/book-2/read',
+          detail_href: '/books/book-2',
+          progress: {
+            content_type: 'book',
+            content_id: 'book-2',
+            progress: 0.15,
+            position: '{"kind":"pdf_page","page":3}',
+            is_finished: false,
+            updated_at: '2026-04-20T08:00:00Z',
+          },
         },
         {
           id: 'book-3',
-          library_id: 'library-1',
+          type: 'book',
           title: 'TXT Fixture',
-          author: 'Text Reader',
+          subtitle: 'Text Reader',
+          library_id: 'library-1',
           format: 'txt',
-          file_size: 4096,
-          added_at: '2026-04-20T00:00:00Z',
+          resume_href: '/books/book-3/read',
+          detail_href: '/books/book-3',
+          progress: {
+            content_type: 'book',
+            content_id: 'book-3',
+            progress: 0,
+            position: '{"kind":"scroll_ratio","scroll_ratio":0.66}',
+            is_finished: false,
+            updated_at: '2026-04-20T08:00:00Z',
+          },
         },
       ],
-      total: 3,
-      page: 1,
-      limit: 12,
-    });
-    vi.spyOn(api, 'getBatchProgress').mockResolvedValue({
-      'book-1': {
-        content_type: 'book',
-        content_id: 'book-1',
-        progress: 0.42,
-        position: '{"kind":"epub_cfi","cfi":"epubcfi(/6/2[chapter]!/4/2/8)"}',
-        is_finished: false,
-      },
-      'book-2': {
-        content_type: 'book',
-        content_id: 'book-2',
-        progress: 0.15,
-        position: '{"kind":"pdf_page","page":3}',
-        is_finished: false,
-      },
-      'book-3': {
-        content_type: 'book',
-        content_id: 'book-3',
-        progress: 0,
-        position: '{"kind":"scroll_ratio","scroll_ratio":0.66}',
-        is_finished: false,
-      },
+      recent_additions: [],
+      recent_opened: [],
+      totals: { book: 3, manga: 0, paper: 0 },
+      active_count: 3,
+      finished_count: 0,
     });
 
     render(

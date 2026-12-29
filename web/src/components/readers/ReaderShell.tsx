@@ -232,7 +232,7 @@ export function ReaderShell({
         ['i', 'info'],
         ['s', 'settings'],
         ['b', 'bookmarks'],
-        ['n', 'notes'],
+        ['n', 'bookmark-notes'],
       ]);
 
       const shortcutTarget = shortcutMap.get(key);

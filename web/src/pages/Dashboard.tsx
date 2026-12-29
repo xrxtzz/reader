@@ -1,121 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { api, authUrl, bookReadPath, paperReadPath } from '../api/client';
-import type {
-  BatchReadingProgressMap,
-  Book,
-  MangaSeries,
-  Paper,
-  ReadingContentType,
-  ReadingProgress,
-} from '../api/client';
-import {
-  hasSavedReadingState,
-  isSupportedBookReaderFormat,
-  parsePdfPosition,
-  parseTxtPosition,
-} from '../components/readers/book-reader';
+import { api, authUrl } from '../api/client';
+import type { ContentSummary, DashboardResponse } from '../api/client';
+import { parsePdfPosition, parseTxtPosition } from '../components/readers/book-reader';
 import { ReaderIcon, type ReaderIconName } from '../components/icons';
+import { ErrorState, LoadingState } from '../components/ui';
+import { contentTypeLabels, formatLabelForBook, mangaFormatLabel } from '../lib/copy';
+import { useAuthStore } from '../store/auth';
 
-type DashboardContentType = 'book' | 'manga' | 'paper';
-type DashboardReadingState = 'reading' | 'finished' | 'unread';
 type DashboardStatIconName = 'library' | 'reading' | 'finished' | 'recent';
 
-interface DashboardItem {
-  id: string;
-  type: DashboardContentType;
-  title: string;
-  subtitle: string;
-  meta: string;
-  coverUrl?: string;
-  detailHref: string;
-  resumeHref: string;
-  progress: ReadingProgress | null;
-  progressValue: number;
-  readingState: DashboardReadingState;
-  typeLabel: string;
-  formatLabel: string;
-  addedAt?: string;
-  updatedAt?: string;
-}
-
-interface DashboardSnapshot {
-  continueReading: DashboardItem[];
-  recentAdditions: DashboardItem[];
-  recentOpened: DashboardItem[];
-  totals: Record<DashboardContentType, number>;
-  activeCount: number;
-  finishedCount: number;
-  timeline: number[];
-}
-
-const initialSnapshot: DashboardSnapshot = {
-  continueReading: [],
-  recentAdditions: [],
-  recentOpened: [],
-  totals: {
-    book: 0,
-    manga: 0,
-    paper: 0,
-  },
-  activeCount: 0,
-  finishedCount: 0,
-  timeline: Array.from({ length: 14 }, () => 0),
+const emptyDashboard: DashboardResponse = {
+  continue_reading: [],
+  recent_additions: [],
+  recent_opened: [],
+  totals: { book: 0, manga: 0, paper: 0 },
+  active_count: 0,
+  finished_count: 0,
 };
 
-async function safeBatchProgress(type: ReadingContentType, ids: string[]) {
-  if (ids.length === 0) {
-    return {} as BatchReadingProgressMap;
-  }
-
-  try {
-    return await api.getBatchProgress(type, ids);
-  } catch {
-    return {} as BatchReadingProgressMap;
-  }
-}
-
-function compareDateDesc(left?: string, right?: string) {
-  return new Date(right || 0).getTime() - new Date(left || 0).getTime();
-}
-
-function summarizeProgress(progress?: ReadingProgress | null) {
-  if (!progress) {
-    return {
-      progressValue: 0,
-      readingState: 'unread' as DashboardReadingState,
-    };
-  }
-
-  if (progress.is_finished) {
-    return {
-      progressValue: 1,
-      readingState: 'finished' as DashboardReadingState,
-    };
-  }
-
-  if (hasSavedReadingState(progress)) {
-    return {
-      progressValue: Math.max(progress.progress, 0.04),
-      readingState: 'reading' as DashboardReadingState,
-    };
-  }
-
-  return {
-    progressValue: 0,
-    readingState: 'unread' as DashboardReadingState,
-  };
-}
-
-function formatTimestamp(raw?: string) {
+function formatTimestamp(raw?: string, missingLabel = '已保存进度') {
   if (!raw) {
-    return '已收录';
+    return missingLabel;
   }
 
   const value = new Date(raw);
   if (Number.isNaN(value.getTime())) {
-    return '已收录';
+    return missingLabel;
   }
 
   const now = new Date();
@@ -138,126 +50,55 @@ function formatTimestamp(raw?: string) {
     : new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(value);
 }
 
-function readingMeta(item: DashboardItem) {
-  if (!item.progress) {
-    return item.formatLabel;
+function readingMeta(item: ContentSummary) {
+  const progress = item.progress;
+  if (!progress) {
+    return item.format ? formatLabelForBook(item.format) : contentTypeLabels[item.type];
   }
 
-  if (item.type === 'book' && item.formatLabel === 'PDF') {
-    const position = parsePdfPosition(item.progress.position);
+  if ((item.type === 'book' && item.format === 'pdf') || item.type === 'paper') {
+    const position = parsePdfPosition(progress.position);
     if (position) {
       return `第 ${position.page} 页`;
     }
   }
 
-  if (item.type === 'paper') {
-    const position = parsePdfPosition(item.progress.position);
-    if (position) {
-      return `第 ${position.page} 页`;
-    }
-  }
-
-  if (item.type === 'book' && item.formatLabel === 'TXT') {
-    const position = parseTxtPosition(item.progress.position);
+  if (item.type === 'book' && item.format === 'txt') {
+    const position = parseTxtPosition(progress.position);
     if (position) {
       return `${Math.round(position.scroll_ratio * 100)}%`;
     }
   }
 
-  if (item.progress.progress > 0) {
-    return `${Math.round(item.progress.progress * 100)}%`;
+  if (item.meta) {
+    return item.meta;
+  }
+
+  if (progress.progress > 0) {
+    return `${Math.round(progress.progress * 100)}%`;
   }
 
   return '已保存进度';
 }
 
-function buildTimeline(items: DashboardItem[], size = 14) {
-  const buckets = Array.from({ length: size }, () => 0);
-  const today = new Date();
-  const todayKey = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
-
-  items.forEach((item) => {
-    if (!item.updatedAt) {
-      return;
-    }
-
-    const value = new Date(item.updatedAt);
-    if (Number.isNaN(value.getTime())) {
-      return;
-    }
-
-    const bucketKey = Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
-    const diff = Math.floor((todayKey - bucketKey) / 86400000);
-    if (diff >= 0 && diff < size) {
-      buckets[size - diff - 1] += 1;
-    }
-  });
-
-  return buckets;
+function progressValue(item: ContentSummary) {
+  if (!item.progress) {
+    return 0;
+  }
+  if (item.progress.is_finished) {
+    return 1;
+  }
+  return Math.max(item.progress.progress, item.progress.position ? 0.04 : 0);
 }
 
-function toBookItem(book: Book, progress: ReadingProgress | null): DashboardItem {
-  const summary = summarizeProgress(progress);
-
-  return {
-    id: book.id,
-    type: 'book',
-    title: book.title,
-    subtitle: book.author || '作者未知',
-    meta: book.publisher || '本地图书库',
-    coverUrl: book.cover_url,
-    detailHref: `/books/${book.id}`,
-    resumeHref: isSupportedBookReaderFormat(book.format) ? bookReadPath(book.id) : `/books/${book.id}`,
-    progress,
-    progressValue: summary.progressValue,
-    readingState: summary.readingState,
-    typeLabel: 'book',
-    formatLabel: book.format.toUpperCase(),
-    addedAt: book.added_at,
-    updatedAt: progress?.updated_at,
-  };
-}
-
-function toMangaItem(series: MangaSeries, progress: ReadingProgress | null): DashboardItem {
-  const summary = summarizeProgress(progress);
-
-  return {
-    id: series.id,
-    type: 'manga',
-    title: series.title,
-    subtitle: series.author || series.artist || '作者未知',
-    meta: series.status || `${series.chapter_count} 话`,
-    coverUrl: series.cover_url,
-    detailHref: `/manga/${series.id}`,
-    resumeHref: `/manga/${series.id}`,
-    progress,
-    progressValue: summary.progressValue,
-    readingState: summary.readingState,
-    typeLabel: 'manga',
-    formatLabel: 'CBZ',
-    updatedAt: progress?.updated_at,
-  };
-}
-
-function toPaperItem(paper: Paper, progress: ReadingProgress | null): DashboardItem {
-  const summary = summarizeProgress(progress);
-
-  return {
-    id: paper.id,
-    type: 'paper',
-    title: paper.title,
-    subtitle: paper.authors?.map((author) => author.name).join(', ') || '作者未知',
-    meta: [paper.venue, paper.year].filter(Boolean).join(' · ') || '论文库',
-    coverUrl: paper.cover_url,
-    detailHref: `/papers/${paper.id}`,
-    resumeHref: paperReadPath(paper.id),
-    progress,
-    progressValue: summary.progressValue,
-    readingState: summary.readingState,
-    typeLabel: 'paper',
-    formatLabel: 'PDF',
-    updatedAt: progress?.updated_at,
-  };
+function itemFormatLabel(item: ContentSummary) {
+  if (item.type === 'manga') {
+    return mangaFormatLabel(item.chapter_count);
+  }
+  if (item.type === 'paper') {
+    return 'PDF';
+  }
+  return formatLabelForBook(item.format);
 }
 
 function DashboardStatCard({
@@ -317,9 +158,11 @@ function DashboardSectionTitle({
 }
 
 export default function Dashboard() {
-  const [snapshot, setSnapshot] = useState<DashboardSnapshot>(initialSnapshot);
+  const user = useAuthStore((state) => state.user);
+  const [snapshot, setSnapshot] = useState<DashboardResponse>(emptyDashboard);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -329,55 +172,17 @@ export default function Dashboard() {
       setError('');
 
       try {
-        const [booksResponse, mangaResponse, papersResponse] = await Promise.all([
-          api.getBooks({ limit: 240 }),
-          api.getMangaList(),
-          api.getPapers(),
-        ]);
-
-        const books = booksResponse.data;
-        const manga = mangaResponse;
-        const papers = papersResponse;
-        const [bookProgress, mangaProgress, paperProgress] = await Promise.all([
-          safeBatchProgress('book', books.map((item) => item.id)),
-          safeBatchProgress('manga', manga.map((item) => item.id)),
-          safeBatchProgress('paper', papers.map((item) => item.id)),
-        ]);
-
-        const bookItems = books.map((book) => toBookItem(book, bookProgress[book.id] ?? null));
-        const mangaItems = manga.map((series) => toMangaItem(series, mangaProgress[series.id] ?? null));
-        const paperItems = papers.map((paper) => toPaperItem(paper, paperProgress[paper.id] ?? null));
-        const allItems = [...bookItems, ...mangaItems, ...paperItems];
-
-        const continueReading = allItems
-          .filter((item) => item.readingState === 'reading')
-          .sort((left, right) => compareDateDesc(left.updatedAt, right.updatedAt))
-          .slice(0, 4);
-
-        const recentBooks = [...bookItems].sort((left, right) => compareDateDesc(left.addedAt, right.addedAt));
-        const recentAdditions = [...recentBooks.slice(0, 3), ...mangaItems.slice(0, 1), ...paperItems.slice(0, 1)].slice(0, 4);
-
-        const recentOpened = [...allItems]
-          .filter((item) => !!item.updatedAt)
-          .sort((left, right) => compareDateDesc(left.updatedAt, right.updatedAt))
-          .slice(0, 6);
-
+        const dashboard = await api.getDashboard();
         if (!active) {
           return;
         }
-
         setSnapshot({
-          continueReading,
-          recentAdditions,
-          recentOpened,
-          totals: {
-            book: booksResponse.total,
-            manga: manga.length,
-            paper: papers.length,
-          },
-          activeCount: allItems.filter((item) => item.readingState === 'reading').length,
-          finishedCount: allItems.filter((item) => item.readingState === 'finished').length,
-          timeline: buildTimeline(allItems),
+          continue_reading: dashboard.continue_reading || [],
+          recent_additions: dashboard.recent_additions || [],
+          recent_opened: dashboard.recent_opened || [],
+          totals: dashboard.totals || emptyDashboard.totals,
+          active_count: dashboard.active_count || 0,
+          finished_count: dashboard.finished_count || 0,
         });
       } catch (err) {
         if (!active) {
@@ -395,10 +200,9 @@ export default function Dashboard() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadKey]);
 
   const totalContent = snapshot.totals.book + snapshot.totals.manga + snapshot.totals.paper;
-  const chartMax = Math.max(...snapshot.timeline, 1);
   const distribution = useMemo(
     () => [
       { label: '书籍', value: snapshot.totals.book, color: '#1f6b49' },
@@ -425,8 +229,26 @@ export default function Dashboard() {
 
     return { background: `conic-gradient(${stops.join(', ')})` };
   }, [distribution, totalContent]);
-  const heroResumeTarget = snapshot.continueReading[0]?.resumeHref || '/collections';
-  const heroResumeLabel = snapshot.continueReading[0] ? '继续阅读' : '打开书架';
+  const heroResumeTarget = snapshot.continue_reading[0]?.resume_href || '/collections';
+  const heroResumeLabel = snapshot.continue_reading[0] ? '继续阅读' : '打开馆藏';
+  const emptyActionHref = user?.role === 'admin' ? '/workbench' : '/collections';
+  const emptyActionLabel = user?.role === 'admin' ? '去工作台扫描或导入' : '去馆藏';
+
+  if (error && !loading) {
+    return (
+      <div className="dashboard-reference-page">
+        <ErrorState
+          title="无法读取首页"
+          description={error}
+          action={(
+            <button type="button" className="button button-primary" onClick={() => setReloadKey((value) => value + 1)}>
+              重试
+            </button>
+          )}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="dashboard-reference-page">
@@ -447,36 +269,36 @@ export default function Dashboard() {
 
       <div className="dashboard-reference-primary-grid">
         <section className="dashboard-reference-panel">
-          <DashboardSectionTitle title="继续阅读" action={{ label: '书架', to: '/collections' }} />
+          <DashboardSectionTitle title="继续阅读" action={{ label: '馆藏', to: '/collections' }} />
           {loading ? (
-            <div className="dashboard-panel-empty">正在整理…</div>
-          ) : snapshot.continueReading.length > 0 ? (
+            <LoadingState label="正在整理继续阅读…" />
+          ) : snapshot.continue_reading.length > 0 ? (
             <div className="dashboard-reading-list">
-              {snapshot.continueReading.map((item) => (
+              {snapshot.continue_reading.map((item) => (
                 <Link
                   key={`${item.type}-${item.id}`}
                   className="dashboard-reading-row"
-                  to={item.resumeHref}
+                  to={item.resume_href}
                   aria-label={`Continue ${item.title}`}
                 >
                   <div className="dashboard-reading-cover">
-                    {item.coverUrl ? <img src={authUrl(item.coverUrl)} alt={item.title} /> : <div className="dashboard-reading-fallback">{item.formatLabel}</div>}
+                    {item.cover_url ? <img src={authUrl(item.cover_url)} alt={item.title} /> : <div className="dashboard-reading-fallback">{itemFormatLabel(item)}</div>}
                   </div>
                   <div className="dashboard-reading-main">
                     <div className="dashboard-reading-copy">
                       <h3>{item.title}</h3>
-                      <p>{item.subtitle}</p>
+                      <p>{item.subtitle || '作者未知'}</p>
                       <div className="dashboard-tag-row">
-                        <span className="dashboard-type-pill">{item.typeLabel}</span>
+                        <span className="dashboard-type-pill">{contentTypeLabels[item.type]}</span>
                         <span className="dashboard-reading-meta">{readingMeta(item)}</span>
                       </div>
                     </div>
                     <div className="dashboard-reading-progress">
-                      <span>{`${Math.round(item.progressValue * 100)}%`}</span>
+                      <span>{`${Math.round(progressValue(item) * 100)}%`}</span>
                       <div className="dashboard-progress-track" aria-hidden="true">
-                        <div className="dashboard-progress-fill" style={{ width: `${Math.round(item.progressValue * 100)}%` }} />
+                        <div className="dashboard-progress-fill" style={{ width: `${Math.round(progressValue(item) * 100)}%` }} />
                       </div>
-                      <p>{formatTimestamp(item.updatedAt)}</p>
+                      <p>{formatTimestamp(item.progress?.updated_at)}</p>
                     </div>
                   </div>
                 </Link>
@@ -485,8 +307,8 @@ export default function Dashboard() {
           ) : (
             <div className="dashboard-compact-empty">
               <span>还没有在读内容</span>
-              <Link className="dashboard-inline-link" to="/collections">
-                去书架
+              <Link className="dashboard-inline-link" to={emptyActionHref}>
+                {emptyActionLabel}
               </Link>
             </div>
           )}
@@ -495,21 +317,22 @@ export default function Dashboard() {
         <section className="dashboard-reference-panel">
           <DashboardSectionTitle title="最近加入" action={{ label: '全部', to: '/collections' }} />
           {loading ? (
-            <div className="dashboard-panel-empty">正在整理…</div>
-          ) : snapshot.recentAdditions.length > 0 ? (
+            <LoadingState label="正在整理最近加入…" />
+          ) : snapshot.recent_additions.length > 0 ? (
             <div className="dashboard-activity-list">
-              {snapshot.recentAdditions.map((item) => (
-                <Link key={`${item.type}-${item.id}`} className="dashboard-activity-row" to={item.detailHref}>
+              {snapshot.recent_additions.map((item) => (
+                <Link key={`${item.type}-${item.id}`} className="dashboard-activity-row" to={item.detail_href}>
                   <div className="dashboard-activity-cover">
-                    {item.coverUrl ? <img src={authUrl(item.coverUrl)} alt={item.title} /> : <div className="dashboard-reading-fallback">{item.formatLabel}</div>}
+                    {item.cover_url ? <img src={authUrl(item.cover_url)} alt={item.title} /> : <div className="dashboard-reading-fallback">{itemFormatLabel(item)}</div>}
                   </div>
                   <div className="dashboard-activity-copy">
                     <h3>{item.title}</h3>
-                    <p>{item.subtitle}</p>
-                    <span className="dashboard-type-pill">{item.typeLabel}</span>
+                    <p>{item.subtitle || '作者未知'}</p>
+                    <span className="dashboard-type-pill">{contentTypeLabels[item.type]}</span>
+                    {item.library_name ? <span className="muted-copy">{item.library_name}</span> : null}
                   </div>
                   <div className="dashboard-activity-meta">
-                    <span>{formatTimestamp(item.addedAt)}</span>
+                    <span>{formatTimestamp(item.added_at, '已收录')}</span>
                   </div>
                 </Link>
               ))}
@@ -518,7 +341,7 @@ export default function Dashboard() {
             <div className="dashboard-compact-empty">
               <span>还没有新内容</span>
               <Link className="dashboard-inline-link" to="/search">
-                去发现
+                去搜索
               </Link>
             </div>
           )}
@@ -535,99 +358,43 @@ export default function Dashboard() {
         <DashboardStatCard
           icon="reading"
           label="在读"
-          value={loading ? '...' : String(snapshot.activeCount)}
-          accent={snapshot.continueReading[0]?.title}
-          meta={snapshot.continueReading[0] ? <span>{snapshot.continueReading[0].subtitle}</span> : undefined}
+          value={loading ? '...' : String(snapshot.active_count)}
+          accent={snapshot.continue_reading[0]?.title}
+          meta={snapshot.continue_reading[0] ? <span>{snapshot.continue_reading[0].subtitle}</span> : undefined}
         />
         <DashboardStatCard
           icon="finished"
           label="已读"
-          value={loading ? '...' : String(snapshot.finishedCount)}
+          value={loading ? '...' : String(snapshot.finished_count)}
         />
         <DashboardStatCard
           icon="recent"
           label="最近加入"
-          value={loading ? '...' : String(snapshot.recentAdditions.length)}
-          accent={snapshot.recentAdditions[0]?.title}
-          meta={snapshot.recentAdditions[0] ? <span>{formatTimestamp(snapshot.recentAdditions[0].addedAt)}</span> : undefined}
+          value={loading ? '...' : String(snapshot.recent_additions.length)}
+          accent={snapshot.recent_additions[0]?.title}
+          meta={snapshot.recent_additions[0] ? <span>{formatTimestamp(snapshot.recent_additions[0].added_at, '已收录')}</span> : undefined}
         />
       </section>
 
-      <div className="dashboard-reference-insights-grid">
-        <section className="dashboard-reference-panel">
-          <DashboardSectionTitle title="阅读统计" />
-          <div className="dashboard-insight-card">
-            <div className="dashboard-insight-metrics">
-              <div>
-                <span>当前在读</span>
-                <strong>{snapshot.activeCount}</strong>
-              </div>
-              <div>
-                <span>最近打开</span>
-                <strong>{snapshot.recentOpened.length}</strong>
-              </div>
-            </div>
-            <div className="dashboard-timeline">
-              <div className="dashboard-timeline-bars" aria-hidden="true">
-                {snapshot.timeline.map((value, index) => (
-                  <span
-                    key={`${index}-${value}`}
-                    style={{ height: `${Math.max(14, (value / chartMax) * 100)}%` }}
-                  />
-                ))}
-              </div>
-              <div className="dashboard-timeline-labels">
-                <span>14 天前</span>
-                <span>最近</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="dashboard-reference-panel">
-          <DashboardSectionTitle title="分类分布" action={{ label: '查看全部', to: '/collections' }} />
-          <div className="dashboard-distribution">
-            <div className="dashboard-donut" style={donutStyle}>
-              <div>
-                <strong>{loading ? '...' : totalContent.toLocaleString('en-US')}</strong>
-                <span>总藏书</span>
-              </div>
-            </div>
-            <div className="dashboard-distribution-list">
-              {distribution.map((segment) => (
-                <div key={segment.label} className="dashboard-distribution-row">
-                  <span className="dashboard-distribution-label">
-                    <i style={{ backgroundColor: segment.color }} />
-                    {segment.label}
-                  </span>
-                  <span>{totalContent > 0 ? `${Math.round((segment.value / totalContent) * 100)}%` : '0%'}</span>
-                  <span>{segment.value}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-      </div>
-
-      {snapshot.recentOpened.length > 0 ? (
+      {snapshot.recent_opened.length > 0 ? (
         <section className="dashboard-reference-panel">
           <DashboardSectionTitle title="最近打开" action={{ label: '搜索', to: '/search' }} />
           <div className="dashboard-shelf">
-            {snapshot.recentOpened.map((item) => (
-              <Link key={`${item.type}-${item.id}`} className="dashboard-shelf-card" to={item.detailHref}>
+            {snapshot.recent_opened.map((item) => (
+              <Link key={`${item.type}-${item.id}`} className="dashboard-shelf-card" to={item.detail_href}>
                 <div className="dashboard-shelf-cover">
-                  {item.coverUrl ? <img src={authUrl(item.coverUrl)} alt={item.title} /> : <div className="dashboard-reading-fallback">{item.formatLabel}</div>}
+                  {item.cover_url ? <img src={authUrl(item.cover_url)} alt={item.title} /> : <div className="dashboard-reading-fallback">{itemFormatLabel(item)}</div>}
                 </div>
                 <div className="dashboard-shelf-copy">
                   <h3>{item.title}</h3>
-                  <p>{item.subtitle}</p>
-                  <span className="dashboard-type-pill">{item.typeLabel}</span>
+                  <p>{item.subtitle || '作者未知'}</p>
+                  <span className="dashboard-type-pill">{contentTypeLabels[item.type]}</span>
                   <div className="dashboard-progress-track" aria-hidden="true">
-                    <div className="dashboard-progress-fill" style={{ width: `${Math.round(item.progressValue * 100)}%` }} />
+                    <div className="dashboard-progress-fill" style={{ width: `${Math.round(progressValue(item) * 100)}%` }} />
                   </div>
                   <div className="dashboard-shelf-meta">
-                    <span>{item.meta}</span>
-                    <span>{`${Math.round(item.progressValue * 100)}%`}</span>
+                    <span>{item.library_name || item.meta || contentTypeLabels[item.type]}</span>
+                    <span>{`${Math.round(progressValue(item) * 100)}%`}</span>
                   </div>
                 </div>
               </Link>
@@ -636,7 +403,29 @@ export default function Dashboard() {
         </section>
       ) : null}
 
-      {error ? <p className="form-error">{error}</p> : null}
+      <section className="dashboard-reference-panel">
+        <DashboardSectionTitle title="分类分布" action={{ label: '查看全部', to: '/collections' }} />
+        <div className="dashboard-distribution">
+          <div className="dashboard-donut" style={donutStyle}>
+            <div>
+              <strong>{loading ? '...' : totalContent.toLocaleString('en-US')}</strong>
+              <span>总藏书</span>
+            </div>
+          </div>
+          <div className="dashboard-distribution-list">
+            {distribution.map((segment) => (
+              <div key={segment.label} className="dashboard-distribution-row">
+                <span className="dashboard-distribution-label">
+                  <i style={{ backgroundColor: segment.color }} />
+                  {segment.label}
+                </span>
+                <span>{totalContent > 0 ? `${Math.round((segment.value / totalContent) * 100)}%` : '0%'}</span>
+                <span>{segment.value}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

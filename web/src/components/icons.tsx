@@ -22,6 +22,7 @@ import {
   LayoutDashboard,
   Library,
   List,
+  Menu,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -59,6 +60,7 @@ export type ReaderIconName =
   | 'layout'
   | 'library'
   | 'list'
+  | 'menu'
   | 'more'
   | 'play'
   | 'refresh'
@@ -95,6 +97,7 @@ const icons: Record<ReaderIconName, LucideIcon> = {
   layout: LayoutDashboard,
   library: Library,
   list: List,
+  menu: Menu,
   more: MoreHorizontal,
   play: Play,
   refresh: RefreshCw,

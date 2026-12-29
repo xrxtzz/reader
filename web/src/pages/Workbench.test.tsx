@@ -176,11 +176,13 @@ describe('Workbench', () => {
     });
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '馆藏与来源' }));
 
     expect(await screen.findByText('已挂载、是目录，且服务端可读取。')).toBeInTheDocument();
     expect(screen.getByText('路径存在，但不是目录，不能承载馆藏。')).toBeInTheDocument();
     expect(screen.getByText('path is not a directory')).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('tab', { name: '接入' }));
     expect(screen.getByRole('heading', { name: '元数据刷新' })).toBeInTheDocument();
     expect(screen.getByText('Crossref request failed')).toBeInTheDocument();
     expect(screen.getByText('写入元数据 · 80% · 错误 metadata_refresh_failed')).toBeInTheDocument();
@@ -216,6 +218,7 @@ describe('Workbench', () => {
     });
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '馆藏与来源' }));
 
     expect(await screen.findByDisplayValue('/media/books')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('馆藏名称'), { target: { value: 'Duplicate' } });
@@ -278,6 +281,7 @@ describe('Workbench', () => {
     const updateLibrary = vi.spyOn(api, 'updateLibrary').mockResolvedValue(updatedLibraries[0]);
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '馆藏与来源' }));
 
     const heading = await screen.findByRole('heading', { name: 'Books' });
     const row = heading.closest('.workbench-library-card');
@@ -355,6 +359,7 @@ describe('Workbench', () => {
     );
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '馆藏与来源' }));
 
     const heading = await screen.findByRole('heading', { name: 'Books' });
     const row = heading.closest('.workbench-library-card');
@@ -403,6 +408,7 @@ describe('Workbench', () => {
     const importLibrary = vi.spyOn(api, 'importLibrary').mockResolvedValue(importAck);
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '接入' }));
 
     const importButton = await screen.findByRole('button', { name: '导入 guard.epub' });
     fireEvent.click(importButton);
@@ -439,6 +445,7 @@ describe('Workbench', () => {
     const uploadLibrary = vi.spyOn(api, 'uploadLibrary').mockResolvedValue(uploadAck);
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '接入' }));
 
     const file = new File(['epub-data'], 'guard.epub', { type: 'application/epub+zip' });
     fireEvent.change(await screen.findByLabelText('上传文件'), {
@@ -467,6 +474,7 @@ describe('Workbench', () => {
     }));
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '馆藏与来源' }));
 
     fireEvent.change(await screen.findByLabelText('馆藏名称'), { target: { value: 'Books' } });
     fireEvent.click(screen.getByRole('checkbox', { name: '扫描和导入后自动抓取元数据。' }));
@@ -555,6 +563,7 @@ describe('Workbench', () => {
     });
 
     render(<Workbench />);
+    fireEvent.click(await screen.findByRole('tab', { name: '隔离区' }));
 
     expect(await screen.findByRole('heading', { name: 'retry.epub' })).toBeInTheDocument();
     expect(screen.getByText('隔离 /data/quarantine/library-1/job-1/retry.epub')).toBeInTheDocument();

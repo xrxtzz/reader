@@ -2,7 +2,7 @@
 status: evidence
 scope: evidence
 owner: quality
-last_verified: "2026-07-10"
+last_verified: "2026-12-29"
 supersedes:
   - docs/user-story-audit.md
 ---
@@ -17,6 +17,8 @@ supersedes:
 |---|---|---|---|
 | 2026-07-10 | Go 全量测试 | 通过 | `go test ./...` |
 | 2026-07-10 | Web 单元与组件测试 | 通过 | `npm test -- --run`，14 个文件、69 个用例通过 |
+| 2026-12-29 | UI/UE 优化自动化 | 通过 | `go test ./...`；`cd web && npm test -- --run && npm run build && npm run lint`。Web 7 个文件、54 个用例通过 |
+| 2026-12-29 | UI/UE 多尺寸浏览器核对 | 通过 | 实际检查 390、768、834、1100、1024、1280、1440、1512、1728、1920 和 390 横屏。≤1023 为 compact bar + 抽屉；≥1024 保留左侧导航。登录 401、馆藏术语、论文列表、漫画 Reader、PDF text layer、Workbench 分区已点过 |
 
 ## 2. 2026-07-01 用户故事核查记录
 

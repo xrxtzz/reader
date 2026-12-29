@@ -166,6 +166,8 @@ Current v1 路径：
 GET    /progress/{contentType}/{contentId}
 PUT    /progress/{contentType}/{contentId}
 GET    /progress/batch/{contentType}?ids=...
+GET    /progress/continue?limit=
+GET    /dashboard
 GET    /bookmarks/{contentType}/{contentId}
 POST   /bookmarks/{contentType}/{contentId}
 DELETE /bookmarks/{id}
@@ -173,7 +175,9 @@ DELETE /bookmarks/{id}
 
 Current v1 progress 是 `(user_id, content_type, content_id)` 唯一行，PUT 使用无条件 upsert。Bookmark 使用 `position: string`、可选 note，删除是立即硬删除。
 
-`contentType` 当前由 path/client 传入，handler 没有把它验证为稳定 enum；Web client 的 legacy union 是 `book | manga | paper`，而 Target ReadingUnitType 是 `book | manga_chapter | paper`。迁移时必须检查每条 manga 记录实际指向 series 还是 chapter，不能只做字符串重命名。
+`contentType` 当前由 path/client 传入，handler 没有把它验证为稳定 enum。Web client 现接受 `book | manga | paper | manga_chapter`。Target ReadingUnitType 是 `book | manga_chapter | paper`。迁移时必须检查每条 manga 记录实际指向 series 还是 chapter，不能只做字符串重命名。
+
+`GET /progress/continue` 与 `GET /dashboard` 是当前 v1 上的 Content Summary 投影：返回标题、类型、`library_id`、馆藏名、进度、`detail_href` 和 `resume_href`。它们仍使用 legacy `library_id`，不是 `/api/v2`。`GET /search` 的 `results` 也改为同一摘要形状，并带 `summaries: true`。
 
 因此当前服务端虽然可以让两个设备读到同一行，但实际是 last-write-wins，且没有：
 

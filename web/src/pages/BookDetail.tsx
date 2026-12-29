@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, authUrl, bookReadPath } from '../api/client';
 import type { Book, ReadingProgress } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
-import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
+import { EmptyState, ErrorState, PageHeader, Panel, PartialNotice, StatusBadge } from '../components/ui';
 import { ReaderIcon } from '../components/icons';
 import {
   hasSavedReadingState,
@@ -72,6 +72,8 @@ export default function BookDetail() {
   const [progress, setProgress] = useState<ReadingProgress | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [progressError, setProgressError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -103,7 +105,7 @@ export default function BookDetail() {
     return () => {
       active = false;
     };
-  }, [bookId]);
+  }, [bookId, reloadKey]);
 
   useEffect(() => {
     let active = true;
@@ -120,10 +122,12 @@ export default function BookDetail() {
         const response = await api.getProgress('book', bookId);
         if (active) {
           setProgress(response);
+          setProgressError('');
         }
       } catch (err) {
         if (active) {
-          setError(err instanceof Error ? err.message : '读取阅读进度失败');
+          setProgress(null);
+          setProgressError(err instanceof Error ? err.message : '读取阅读进度失败');
         }
       }
     }
@@ -138,11 +142,22 @@ export default function BookDetail() {
     return <div className="page-stack"><p className="muted-copy">正在载入书籍…</p></div>;
   }
 
+  if (error && !book) {
+    return (
+      <div className="page-stack">
+        <ErrorState
+          title="无法读取书籍"
+          description={error}
+          action={<button type="button" className="button button-primary" onClick={() => setReloadKey((value) => value + 1)}>重试</button>}
+        />
+      </div>
+    );
+  }
+
   if (!book || !bookId) {
     return (
       <div className="page-stack">
         <EmptyState title="未找到书籍" description="可能已删除，或需要重新扫描。" />
-        {error ? <p className="form-error">{error}</p> : null}
       </div>
     );
   }
@@ -209,7 +224,7 @@ export default function BookDetail() {
         onRefresh={() => api.refreshBookMetadata(bookId)}
       />
 
-      {error ? <p className="form-error">{error}</p> : null}
+      {progressError ? <PartialNotice>进度暂不可用：{progressError}</PartialNotice> : null}
     </div>
   );
 }

@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
-import type { BatchReadingProgressMap, ReadingContentType, ReadingProgress, SearchResultType } from '../api/client';
+import type { ContentSummary, SearchResultType } from '../api/client';
 import { ReaderIcon } from '../components/icons';
-import { EmptyState } from '../components/ui';
+import { EmptyState, ErrorState, LoadingState } from '../components/ui';
+import { contentTypeLabels, formatLabelForBook, mangaFormatLabel } from '../lib/copy';
 
 type SearchTab = 'all' | SearchResultType;
 type SearchSort = 'relevance' | 'title';
 type SearchStatus = 'reading' | 'finished' | 'unread';
-type SearchFormatKey = 'epub' | 'pdf' | 'cbz';
+type SearchFormatKey = 'epub' | 'pdf' | 'txt' | 'mobi' | 'cbz' | 'manga';
 
 interface SearchSummary {
   all: number;
@@ -18,25 +19,12 @@ interface SearchSummary {
   paper: number;
 }
 
-interface SearchBaseResult {
-  id: string;
-  type: SearchResultType;
-  score: number;
-  title: string;
-  subtitle: string;
-  excerpt: string;
-  href: string;
-  coverUrl?: string;
-  formatKey: SearchFormatKey;
-  formatLabel: string;
-  metaLine: string;
-}
-
-interface HydratedResult extends SearchBaseResult {
-  progress: ReadingProgress | null;
+interface HydratedResult extends ContentSummary {
   progressValue: number;
   status: SearchStatus;
   statusLabel: string;
+  formatKey: SearchFormatKey;
+  formatLabel: string;
 }
 
 const typeLabels: Record<SearchTab, string> = {
@@ -55,117 +43,33 @@ const statusLabels: Record<SearchStatus, string> = {
 const formatLabels: Record<SearchFormatKey, string> = {
   epub: 'EPUB',
   pdf: 'PDF',
+  txt: 'TXT',
+  mobi: 'MOBI',
   cbz: 'CBZ',
+  manga: '漫画',
 };
 
-function trimText(value: string | undefined, fallback: string, limit = 108) {
-  const normalized = value?.replace(/\s+/g, ' ').trim();
-  if (!normalized) {
-    return fallback;
+function formatKeyFor(result: ContentSummary): SearchFormatKey {
+  if (result.type === 'paper') return 'pdf';
+  if (result.type === 'manga') return result.format === 'cbz' ? 'cbz' : 'manga';
+  const format = (result.format || '').toLowerCase();
+  if (format === 'pdf' || format === 'txt' || format === 'mobi' || format === 'epub') {
+    return format;
   }
-  if (normalized.length <= limit) {
-    return normalized;
-  }
-  return `${normalized.slice(0, limit - 1)}…`;
+  return 'epub';
 }
 
-function summarizeProgress(progress: ReadingProgress | null): Pick<HydratedResult, 'progress' | 'progressValue' | 'status' | 'statusLabel'> {
+function summarizeProgress(progress: ContentSummary['progress']): Pick<HydratedResult, 'progressValue' | 'status' | 'statusLabel'> {
   if (!progress) {
-    return {
-      progress: null,
-      progressValue: 0,
-      status: 'unread',
-      statusLabel: statusLabels.unread,
-    };
+    return { progressValue: 0, status: 'unread', statusLabel: statusLabels.unread };
   }
-
   if (progress.is_finished) {
-    return {
-      progress,
-      progressValue: 1,
-      status: 'finished',
-      statusLabel: statusLabels.finished,
-    };
+    return { progressValue: 1, status: 'finished', statusLabel: statusLabels.finished };
   }
-
-  const hasSavedState = progress.progress > 0 || !!progress.position;
-  if (hasSavedState) {
-    return {
-      progress,
-      progressValue: Math.max(progress.progress, 0.04),
-      status: 'reading',
-      statusLabel: statusLabels.reading,
-    };
+  if (progress.progress > 0 || !!progress.position) {
+    return { progressValue: Math.max(progress.progress, 0.04), status: 'reading', statusLabel: statusLabels.reading };
   }
-
-  return {
-    progress,
-    progressValue: 0,
-    status: 'unread',
-    statusLabel: statusLabels.unread,
-  };
-}
-
-async function safeBatchProgress(type: ReadingContentType, ids: string[]) {
-  if (ids.length === 0) {
-    return {};
-  }
-  try {
-    return await api.getBatchProgress(type, ids);
-  } catch {
-    return {} as BatchReadingProgressMap;
-  }
-}
-
-async function hydrateResult(id: string, type: SearchResultType, score: number): Promise<SearchBaseResult> {
-  if (type === 'book') {
-    const book = await api.getBook(id);
-    return {
-      id,
-      type,
-      score,
-      title: book.title,
-      subtitle: book.author || '作者未知',
-      excerpt: trimText(book.description, '暂无简介。'),
-      href: `/books/${book.id}`,
-      coverUrl: book.cover_url,
-      formatKey: book.format === 'pdf' ? 'pdf' : 'epub',
-      formatLabel: book.format.toUpperCase(),
-      metaLine: book.publisher || '本地图书',
-    };
-  }
-
-  if (type === 'manga') {
-    const manga = await api.getManga(id);
-    return {
-      id,
-      type,
-      score,
-      title: manga.series.title,
-      subtitle: manga.series.author || manga.series.artist || '作者未知',
-      excerpt: trimText(manga.series.description, '暂无简介。'),
-      href: `/manga/${manga.series.id}`,
-      coverUrl: manga.series.cover_url,
-      formatKey: 'cbz',
-      formatLabel: 'CBZ',
-      metaLine: manga.series.status || `${manga.chapters.length} 章`,
-    };
-  }
-
-  const paper = await api.getPaper(id);
-  return {
-    id,
-    type,
-    score,
-    title: paper.title,
-    subtitle: paper.authors?.map((author) => author.name).join(', ') || '作者未知',
-    excerpt: trimText(paper.abstract, '暂无摘要。'),
-    href: `/papers/${paper.id}`,
-    coverUrl: paper.cover_url,
-    formatKey: 'pdf',
-    formatLabel: 'PDF',
-    metaLine: [paper.venue, paper.year].filter(Boolean).join(' · ') || '研究论文',
-  };
+  return { progressValue: 0, status: 'unread', statusLabel: statusLabels.unread };
 }
 
 function SearchTabButton({
@@ -234,7 +138,10 @@ export default function Search() {
   const [selectedFormats, setSelectedFormats] = useState<Record<SearchFormatKey, boolean>>({
     epub: false,
     pdf: false,
+    txt: false,
+    mobi: false,
     cbz: false,
+    manga: false,
   });
 
   const statusCounts = useMemo(() => {
@@ -253,7 +160,7 @@ export default function Search() {
         acc[result.formatKey] += 1;
         return acc;
       },
-      { epub: 0, pdf: 0, cbz: 0 } satisfies Record<SearchFormatKey, number>,
+      { epub: 0, pdf: 0, txt: 0, mobi: 0, cbz: 0, manga: 0 } satisfies Record<SearchFormatKey, number>,
     );
   }, [results]);
 
@@ -271,7 +178,7 @@ export default function Search() {
       return [...visible].sort((left, right) => left.title.localeCompare(right.title, 'zh-Hans-CN'));
     }
 
-    return [...visible].sort((left, right) => right.score - left.score);
+    return [...visible].sort((left, right) => (right.score || 0) - (left.score || 0));
   }, [activeTab, results, selectedFormats, selectedStatuses, selectedTypes, sortBy]);
 
   async function runSearch(rawQuery: string) {
@@ -281,6 +188,7 @@ export default function Search() {
       setSearched(false);
       setSummary({ all: 0, book: 0, manga: 0, paper: 0 });
       setResults([]);
+      setError('');
       return;
     }
 
@@ -297,34 +205,18 @@ export default function Search() {
         api.search({ q: trimmed, type: 'paper', limit: 1 }),
       ]);
 
-      const baseResults = await Promise.all(
-        allResponse.results.map((result) => hydrateResult(result.id, result.type, result.score)),
-      );
-
-      const groupedIds = baseResults.reduce(
-        (acc, result) => {
-          acc[result.type].push(result.id);
-          return acc;
-        },
-        { book: [], manga: [], paper: [] } as Record<ReadingContentType, string[]>,
-      );
-
-      const [bookProgress, mangaProgress, paperProgress] = await Promise.all([
-        safeBatchProgress('book', groupedIds.book),
-        safeBatchProgress('manga', groupedIds.manga),
-        safeBatchProgress('paper', groupedIds.paper),
-      ]);
-
-      const progressMaps: Record<ReadingContentType, BatchReadingProgressMap> = {
-        book: bookProgress,
-        manga: mangaProgress,
-        paper: paperProgress,
-      };
-
-      const hydrated = baseResults.map((result) => ({
-        ...result,
-        ...summarizeProgress(progressMaps[result.type][result.id] ?? null),
-      }));
+      const hydrated = allResponse.results.map((result) => {
+        const formatKey = formatKeyFor(result);
+        return {
+          ...result,
+          title: result.title || result.id,
+          resume_href: result.resume_href || result.detail_href || '/',
+          detail_href: result.detail_href || '/',
+          formatKey,
+          formatLabel: result.type === 'manga' ? mangaFormatLabel(result.chapter_count) : (result.type === 'paper' ? 'PDF' : formatLabelForBook(result.format)),
+          ...summarizeProgress(result.progress),
+        } satisfies HydratedResult;
+      });
 
       setSummary({
         all: allResponse.total,
@@ -373,7 +265,7 @@ export default function Search() {
     setSortBy('relevance');
     setSelectedTypes({ book: true, manga: true, paper: true });
     setSelectedStatuses({ reading: false, finished: false, unread: false });
-    setSelectedFormats({ epub: false, pdf: false, cbz: false });
+    setSelectedFormats({ epub: false, pdf: false, txt: false, mobi: false, cbz: false, manga: false });
   }
 
   function toggleType(type: SearchResultType) {
@@ -395,14 +287,16 @@ export default function Search() {
     }
   }
 
+  const hasActiveFilters = activeTab !== 'all'
+    || Object.values(selectedStatuses).some(Boolean)
+    || Object.values(selectedFormats).some(Boolean)
+    || Object.values(selectedTypes).some((value) => !value);
+
   return (
     <div className="search-reference-page">
       <section className="search-reference-hero">
         <div className="search-reference-title-row">
           <h1 className="search-reference-title">搜索</h1>
-          <span className="search-reference-info" aria-hidden="true">
-            <ReaderIcon name="info" size={15} />
-          </span>
         </div>
 
         <form className="search-reference-query-row" onSubmit={handleSubmit}>
@@ -456,19 +350,31 @@ export default function Search() {
             </label>
           </div>
 
+          <p className="muted-copy">仅筛选当前结果</p>
+
           <div className="search-reference-results">
             {loading ? (
-              <div className="search-reference-empty">正在搜索…</div>
+              <LoadingState label="正在搜索…" />
+            ) : error ? (
+              <ErrorState
+                title="搜索失败"
+                description={error}
+                action={(
+                  <button type="button" className="button button-primary" onClick={() => void runSearch(submittedQuery)}>
+                    重试
+                  </button>
+                )}
+              />
             ) : filteredResults.length > 0 ? (
               filteredResults.map((result) => {
                 const progressStyle: CSSProperties = {
                   background: `conic-gradient(var(--accent) ${Math.round(result.progressValue * 100)}%, rgba(210, 199, 184, 0.45) 0)`,
                 };
                 return (
-                  <Link key={`${result.type}-${result.id}`} className="search-reference-row" to={result.href}>
+                  <Link key={`${result.type}-${result.id}`} className="search-reference-row" to={result.detail_href}>
                     <div className="search-reference-cover">
-                      {result.coverUrl ? (
-                        <img src={authUrl(result.coverUrl)} alt={result.title} />
+                      {result.cover_url ? (
+                        <img src={authUrl(result.cover_url)} alt={result.title} />
                       ) : (
                         <div className="search-reference-cover-fallback">{result.formatLabel}</div>
                       )}
@@ -476,13 +382,14 @@ export default function Search() {
 
                     <div className="search-reference-primary">
                       <h2>{result.title}</h2>
-                      <p className="search-reference-subtitle">{result.subtitle}</p>
-                      <span className="search-reference-tag">{typeLabels[result.type]}</span>
+                      <p className="search-reference-subtitle">{result.subtitle || '作者未知'}</p>
+                      <span className="search-reference-tag">{contentTypeLabels[result.type]}</span>
+                      {result.library_name ? <span className="search-reference-library">{result.library_name}</span> : null}
                     </div>
 
                     <div className="search-reference-summary">
-                      <p>{result.excerpt}</p>
-                      <span>{result.metaLine}</span>
+                      <p>{result.excerpt || result.meta || '打开详情查看更多信息。'}</p>
+                      <span>{result.library_name || result.meta || contentTypeLabels[result.type]}</span>
                     </div>
 
                     <div className="search-reference-reading">
@@ -491,13 +398,15 @@ export default function Search() {
                       </div>
                       <span>{result.statusLabel}</span>
                     </div>
-
-                    <span className="search-reference-more" aria-hidden="true">
-                      <ReaderIcon name="more" size={18} />
-                    </span>
                   </Link>
                 );
               })
+            ) : searched && hasActiveFilters ? (
+              <EmptyState
+                title="当前筛选没有结果"
+                description="可以清空筛选，查看这次搜索的全部结果。"
+                action={<button type="button" className="button button-secondary" onClick={clearFilters}>清空筛选</button>}
+              />
             ) : searched ? (
               <EmptyState title="没有结果" description="换个关键词试试。" />
             ) : (
@@ -535,15 +444,19 @@ export default function Search() {
           <section className="search-filter-section">
             <h3>文件格式</h3>
             <div className="search-filter-options">
-              <SearchFilterOption label={formatLabels.epub} count={formatCounts.epub} checked={selectedFormats.epub} onChange={() => toggleFormat('epub')} />
-              <SearchFilterOption label={formatLabels.pdf} count={formatCounts.pdf} checked={selectedFormats.pdf} onChange={() => toggleFormat('pdf')} />
-              <SearchFilterOption label={formatLabels.cbz} count={formatCounts.cbz} checked={selectedFormats.cbz} onChange={() => toggleFormat('cbz')} />
+              {(Object.keys(formatLabels) as SearchFormatKey[]).map((format) => (
+                <SearchFilterOption
+                  key={format}
+                  label={formatLabels[format]}
+                  count={formatCounts[format]}
+                  checked={selectedFormats[format]}
+                  onChange={() => toggleFormat(format)}
+                />
+              ))}
             </div>
           </section>
         </aside>
       </div>
-
-      {error ? <p className="form-error">{error}</p> : null}
     </div>
   );
 }

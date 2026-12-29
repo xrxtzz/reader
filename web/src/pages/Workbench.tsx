@@ -15,8 +15,9 @@ import type {
   User,
 } from '../api/client';
 import { JobList, LibrarySourceList, QuarantineList } from '../components/runtime';
-import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
+import { EmptyState, ErrorState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import { describeLibraryPathConflict, findLibraryPathConflict, findSourceRootForPath } from '../library-paths';
+import { asStringArray } from '../lib/copy';
 import { useAuthStore } from '../store/auth';
 
 const importPolicies: ImportPolicy[] = ['reference', 'copy', 'move', 'hardlink'];
@@ -40,6 +41,15 @@ const userRoleLabels: Record<User['role'], string> = {
   admin: '管理员',
   user: '读者',
 };
+const workbenchSections = [
+  { id: 'overview', label: '总览' },
+  { id: 'collections', label: '馆藏与来源' },
+  { id: 'intake', label: '接入' },
+  { id: 'processing', label: '处理' },
+  { id: 'quarantine', label: '隔离区' },
+  { id: 'users', label: '用户' },
+] as const;
+type WorkbenchSection = (typeof workbenchSections)[number]['id'];
 const defaultForm = {
   name: '',
   type: 'book' as Library['type'],
@@ -112,12 +122,13 @@ function metadataDefaultsForType(catalog: MetadataProviderCatalog | null, type: 
   };
 }
 
-function providerSelectionSummary(available: MetadataProviderOption[] | undefined, selected: string[]) {
-  if (selected.length === 0) {
+function providerSelectionSummary(available: MetadataProviderOption[] | undefined, selected: unknown) {
+  const order = asStringArray(selected);
+  if (order.length === 0) {
     return '已关闭';
   }
   const labelByName = new Map((available || []).map((provider) => [provider.name, provider.label]));
-  return selected.map((name) => labelByName.get(name) || name).join(' -> ');
+  return order.map((name) => labelByName.get(name) || name).join(' -> ');
 }
 
 function reorderSelection(order: string[], index: number, direction: -1 | 1) {
@@ -160,6 +171,14 @@ export default function Workbench() {
   const [uploadError, setUploadError] = useState('');
   const [uploadMessage, setUploadMessage] = useState('');
   const [jobMessage, setJobMessage] = useState('');
+  const [section, setSection] = useState<WorkbenchSection>('overview');
+  const [newUsername, setNewUsername] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newRole, setNewRole] = useState<User['role']>('user');
+  const [userMessage, setUserMessage] = useState('');
+  const [userError, setUserError] = useState('');
+  const [resetUserId, setResetUserId] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
   const [form, setForm] = useState({
     ...defaultForm,
   });
@@ -179,6 +198,10 @@ export default function Workbench() {
   );
   const processingJobs = useMemo(
     () => jobs.filter((job) => job.type === 'thumbnail' || job.type === 'text_extract'),
+    [jobs],
+  );
+  const failedJobs = useMemo(
+    () => jobs.filter((job) => job.status === 'failed'),
     [jobs],
   );
   const ingestJobs = useMemo(
@@ -342,8 +365,8 @@ export default function Workbench() {
       writable: library.writable,
       importPolicy: library.import_policy,
       metadataAutoFetch: library.metadata_auto_fetch,
-      metadataProviderOrder: [...library.metadata_provider_order],
-      imageProviderOrder: [...library.image_provider_order],
+      metadataProviderOrder: asStringArray(library.metadata_provider_order),
+      imageProviderOrder: asStringArray(library.image_provider_order),
     });
     setProviderConfigOpen(true);
     setFormError('');
@@ -438,6 +461,39 @@ export default function Workbench() {
     }
   }
 
+  async function handleCreateUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setUserError('');
+    setUserMessage('');
+    try {
+      await api.createUser({ username: newUsername.trim(), password: newPassword, role: newRole });
+      setNewUsername('');
+      setNewPassword('');
+      setNewRole('user');
+      setUserMessage('已创建账号。');
+      await loadData();
+    } catch (err) {
+      setUserError(err instanceof Error ? err.message : '创建用户失败');
+    }
+  }
+
+  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!resetUserId || !resetPassword) {
+      setUserError('请选择账号并填写新密码');
+      return;
+    }
+    setUserError('');
+    setUserMessage('');
+    try {
+      await api.updateUser(resetUserId, { password: resetPassword });
+      setResetPassword('');
+      setUserMessage('已重置密码。');
+    } catch (err) {
+      setUserError(err instanceof Error ? err.message : '重置密码失败');
+    }
+  }
+
   async function handleRetryJob(jobId: string, jobType: string) {
     setRetryingJobId(jobId);
     setJobMessage('');
@@ -492,6 +548,29 @@ export default function Workbench() {
         description="集中管理挂载源、馆藏配置、导入任务和运行状态。"
       />
 
+      <div className="workbench-section-nav" role="tablist" aria-label="工作台分区">
+        {workbenchSections.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={section === item.id}
+            className={`button button-secondary button-compact${section === item.id ? ' is-active' : ''}`}
+            onClick={() => setSection(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {error ? (
+        <ErrorState
+          title="工作台读取失败"
+          description={error}
+          action={<button type="button" className="button button-primary" onClick={() => void loadData()}>重试</button>}
+        />
+      ) : null}
+
       <div className="metrics-grid workbench-stats-grid">
         <div className="stat-card"><p className="stat-label">挂载源</p><p className="stat-value">{sources.length}</p><p className="stat-meta">运行时允许访问的媒体根</p></div>
         <div className="stat-card"><p className="stat-label">馆藏</p><p className="stat-value">{libraries.length}</p><p className="stat-meta">已注册内容库</p></div>
@@ -501,6 +580,26 @@ export default function Workbench() {
         <div className="stat-card"><p className="stat-label">用户</p><p className="stat-value">{users.length}</p><p className="stat-meta">当前实例账号</p></div>
       </div>
 
+      {section === 'overview' ? (
+        <Panel title="需要处理" subtitle="失败任务会留在这里，便于直接重试。">
+          {failedJobs.length === 0 ? (
+            <EmptyState title="没有失败任务" description="当前没有需要立刻恢复的后台任务。" />
+          ) : (
+            <JobList
+              jobs={failedJobs}
+              emptyTitle="没有失败任务"
+              emptyDescription="当前没有需要立刻恢复的后台任务。"
+              onRetry={(job) => {
+                void handleRetryJob(job.id, job.type);
+              }}
+              retryingJobId={retryingJobId}
+            />
+          )}
+          {jobMessage ? <p className="muted-copy">{jobMessage}</p> : null}
+        </Panel>
+      ) : null}
+
+      {section === 'collections' ? (
       <div className="workbench-primary-grid">
         <Panel title="挂载源" subtitle="馆藏路径必须位于允许的媒体根目录下。">
           <LibrarySourceList
@@ -747,7 +846,10 @@ export default function Workbench() {
           </form>
         </Panel>
       </div>
+      ) : null}
 
+      {section === 'intake' ? (
+      <>
       <Panel
         title="手动导入"
         subtitle="从当前挂载目录导入服务器上已经存在的文件或漫画目录。"
@@ -913,8 +1015,10 @@ export default function Workbench() {
           </form>
         )}
       </Panel>
+      </>
+      ) : null}
 
-      <div className="workbench-secondary-grid">
+      {section === 'collections' ? (
         <Panel
           title="馆藏"
           subtitle="已注册馆藏、来源优先级和运行时动作集中显示。"
@@ -965,7 +1069,9 @@ export default function Workbench() {
             </div>
           )}
         </Panel>
+      ) : null}
 
+      {section === 'intake' ? (
         <Panel title="导入任务" subtitle="上传、导入、扫描和元数据刷新都保留可见状态。">
           <JobList
             jobs={ingestJobs}
@@ -978,9 +1084,9 @@ export default function Workbench() {
           />
           {jobMessage ? <p className="muted-copy">{jobMessage}</p> : null}
         </Panel>
-      </div>
+      ) : null}
 
-      <div className="workbench-secondary-grid">
+      {section === 'processing' ? (
         <Panel title="处理任务" subtitle="缩略图和全文提取作为后台任务运行。">
           <JobList
             jobs={processingJobs}
@@ -992,7 +1098,9 @@ export default function Workbench() {
             retryingJobId={retryingJobId}
           />
         </Panel>
+      ) : null}
 
+      {section === 'quarantine' ? (
         <Panel title="隔离区" subtitle="失败输入会保留在可检查的位置，便于重试和排查。">
           <QuarantineList
             entries={quarantineEntries}
@@ -1004,9 +1112,52 @@ export default function Workbench() {
             retryingJobId={retryingJobId}
           />
         </Panel>
-      </div>
+      ) : null}
 
-      <Panel title="用户" subtitle="当前实例的账号记录集中显示。">
+      {section === 'users' ? (
+      <Panel title="用户" subtitle="创建读者账号，或重置已有账号的密码。">
+        <form className="form-grid" onSubmit={(event) => void handleCreateUser(event)}>
+          <label className="field">
+            <span className="field-label">用户名</span>
+            <input className="text-input" value={newUsername} onChange={(event) => setNewUsername(event.target.value)} required />
+          </label>
+          <label className="field">
+            <span className="field-label">初始密码</span>
+            <input className="text-input" type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required />
+          </label>
+          <label className="field">
+            <span className="field-label">角色</span>
+            <select className="select-input" value={newRole} onChange={(event) => setNewRole(event.target.value as User['role'])}>
+              <option value="user">读者</option>
+              <option value="admin">管理员</option>
+            </select>
+          </label>
+          <div className="field field-full">
+            <button type="submit" className="button button-primary">创建账号</button>
+          </div>
+        </form>
+
+        <form className="form-grid" onSubmit={(event) => void handleResetPassword(event)}>
+          <label className="field">
+            <span className="field-label">重置账号</span>
+            <select className="select-input" value={resetUserId} onChange={(event) => setResetUserId(event.target.value)}>
+              <option value="">选择账号</option>
+              {users.map((entry) => (
+                <option key={entry.id} value={entry.id}>{entry.username}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">新密码</span>
+            <input className="text-input" type="password" value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} />
+          </label>
+          <div className="field field-full">
+            <button type="submit" className="button button-secondary">重置密码</button>
+          </div>
+        </form>
+        {userMessage ? <p className="muted-copy">{userMessage}</p> : null}
+        {userError ? <p className="form-error">{userError}</p> : null}
+
         {users.length === 0 ? (
           <EmptyState title="没有用户记录" description="当前实例还没有可显示的账号。" />
         ) : (
@@ -1026,8 +1177,7 @@ export default function Workbench() {
           </div>
         )}
       </Panel>
-
-      {error ? <p className="form-error">{error}</p> : null}
+      ) : null}
     </div>
   );
 }

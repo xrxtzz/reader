@@ -856,8 +856,8 @@ describe('BookRead', () => {
       expect(displayMock).toHaveBeenLastCalledWith('Text/chapter2.xhtml');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '笔记' }));
-    expect(await screen.findByText('当前位置笔记')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '书签备注' }));
+    expect(await screen.findByText('当前位置书签备注')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Opening Watch' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '设置' }));

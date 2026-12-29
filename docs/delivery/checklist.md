@@ -2,7 +2,7 @@
 status: tracker
 scope: implementation
 owner: delivery
-last_verified: "2026-07-10"
+last_verified: "2026-12-29"
 supersedes:
   - docs/checklist.md
 ---
@@ -109,7 +109,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以声明馆藏的默认导入策略 | E1 | import policy 已接入；目标上 Source 可覆盖默认值 |
 | [x] | 用户可以管理谁能访问某个馆藏 | E3 | legacy library 已支持 `public/private` 可见性和账号绑定；主要内容访问会按 public 或 `library_access` 过滤 |
 | [x] | 产品文档已把 Collection / 馆藏定义为正式概念 | E1 | 已建立正式术语、领域模型和 compatibility 文档 |
-| [ ] | Web 用户文案不再把馆藏称作书架 | E1 | `/collections` 当前仍显示“书架”，与真实 Shelf 冲突 |
+| [x] | Web 用户文案不再把馆藏称作书架 | E1 | `/collections`、导航和空态已改用“馆藏”；书架留给馆藏内 Shelf |
 | [ ] | 新版公共 API 提供正式 Collection transport | E5 | 当前仍使用 `/api/v1/libraries` 与 `library_id` |
 
 ### 3.4 Content Intake & Ingestion
@@ -196,9 +196,9 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以浏览漫画内容库 | E2 | Web 已支持 |
 | [x] | 用户可以浏览论文内容库 | E2 | Web 已支持 |
 | [x] | 用户可以搜索跨类型内容 | E2 | 已支持 |
-| [-] | 搜索结果在打开前就足够有信息量 | E3 | 当前结果仍然过薄 |
+| [x] | 搜索结果在打开前就足够有信息量 | E3 | v1 搜索已返回标题、类型、馆藏名、格式、进度和 Detail 链接，不再逐条补详情 |
 | [ ] | 用户可以按 facet / 条件进一步探索内容 | E3 | 未实现 |
-| [-] | 用户可以看到 continue reading | E3 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
+| [x] | 用户可以看到 continue reading | E3 | 首页改走 `/dashboard` 摘要，覆盖书籍、论文和漫画章节继续阅读 |
 | [x] | 用户可以看到 recent additions / recent activity | E3 | Dashboard 已补最近加入、最近打开和阅读状态摘要，当前仍是首页级 summary，不是完整活动历史页 |
 | [ ] | 用户可以搜索全文内容 | E5 | 未实现 |
 
@@ -209,7 +209,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 书籍有独立 detail 页面 | E5 | 新 Web 基线已补上 |
 | [x] | 漫画有独立 detail 页面 | E2 | 已实现 |
 | [x] | 论文有独立 detail 页面 | E5 | 新 Web 基线已补上 |
-| [x] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 都已接入 metadata、阅读入口、下载 / 章节访问和 organization panel，可直接管理标签与书架归属 |
+| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 Detail 已有 resume 与 metadata；organization 槽位仍等 Collection scope，当前 main 没有书架/标签面板 |
 
 ### 3.9 Reading Access
 
@@ -218,9 +218,9 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以阅读 EPUB | E3 | Web EPUB reader 已切到独立 route，改为先拉取 archived EPUB 二进制再交给 `epub.js`；首屏 blank / reflow 触发错位、整章跳页以及错误翻页目标等核心问题已修正，当前支持目录跳转、主题/字体调节、serif/sans 字体选择、自动/手动分栏、共享 reader shell 下的键盘翻页基线和 CFI-based resume，并已有针对 `next()/prev()`、“reflow 跟最新 CFI” 以及 iframe 内 `keydown` 转发与 reader shell 回焦点的回归测试，剩余主要是交互打磨和跨浏览器持续验收 |
 | [x] | 用户可以阅读 PDF | E3 | 书籍与论文都已切到 dedicated PDF reader route，改为内容优先的 immersive reader chrome，支持 app-controlled pagination、drawer controls、page-based resume；论文 PDF 会在可用时读取 PDF outline 作为左侧目录导航 |
 | [x] | 用户可以阅读 TXT | E2 | 书籍 TXT 已补共享 reader route 和 scroll-ratio-based resume，并支持主题、字号、行高、栏宽和 serif/sans 字体选择 |
-| [x] | 用户可以阅读漫画章节 | E3 | Manga detail 已提供页面条带式阅读 |
+| [x] | 用户可以阅读漫画章节 | E3 | 漫画 Detail 只保留系列与章节列表，阅读进入共享 Reader，支持条带/页式和章节进度 |
 | [x] | 用户可以下载原始文件 | E1 | 后端已支持 |
-| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍 EPUB/PDF/TXT 与论文 PDF reader 已统一到内容优先、顶部/底部常驻的 immersive shell；桌面端键盘翻页、正文点击回收焦点和触摸手势基线已开始收口到共享 shell，但漫画 reader 仍未收敛到同一套外壳，Safari / 移动端等跨浏览器手势也还需继续验收 |
+| [-] | 各阅读器拥有一致的产品外壳和操作模型 | E5 | 书籍、论文和漫画章节都已进入共享 Reader 壳；Safari / 移动端手势仍需继续验收 |
 
 ### 3.10 Reading Memory & Cross-Device Continuity
 
@@ -230,16 +230,16 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 系统支持批量读取阅读进度 | E1 | 已实现 |
 | [x] | 用户可以创建书签 | E2 | 已实现 |
 | [x] | 用户可以删除书签 | E1 | 已实现 |
-| [-] | 不同格式的位置语义足够稳定供多端复用 | E3 | EPUB/PDF/TXT 已有 CFI/page/scroll JSON，但 transport 仍是未校验 string，缺 schema version 和 manga chapter locator |
-| [-] | 用户可以从首页和详情页恢复阅读 | E2 | 书籍 EPUB/PDF/TXT 已支持从 detail 和 dashboard continue reading，但还不是跨类型完整方案 |
-| [ ] | 漫画进度附着到具体 Manga Chapter | E3 | 当前 Web 漫画没有章节级 progress/bookmark 闭环 |
-| [-] | 论文进度可以从服务端恢复 | E2 | Paper Reader 会读写 page state，但 Detail 与跨设备体验尚未形成完整 Resume |
+| [-] | 不同格式的位置语义足够稳定供多端复用 | E3 | EPUB/PDF/TXT 已有 CFI/page/scroll JSON，漫画章节进度使用 `manga_chapter` 与 page locator；transport 仍是未校验 string，缺 schema version |
+| [x] | 用户可以从首页和详情页恢复阅读 | E2 | 书籍、论文和漫画 Detail / 首页都能回到上次位置 |
+| [-] | 漫画进度附着到具体 Manga Chapter | E3 | Web 已按 `manga_chapter` 读写进度；章节书签仍未做 |
+| [x] | 论文进度可以从服务端恢复 | E2 | Paper Detail 显示页码，并按进度给出开始 / 继续 / 再读 |
 | [ ] | Reading State 写入具有 revision 与幂等 mutation ID | E5 | 当前为无条件 last-write-wins upsert |
 | [ ] | 客户端可以增量拉取 Reading Memory changes | E5 | 缺 change cursor、tombstone 和 delta API |
 | [ ] | 系统记录状态来自哪台设备 | E3 | 缺 Client Device 与 last-device 语义 |
 | [ ] | 并发或离线修改具有明确冲突策略 | E5 | 当前后写静默覆盖前写 |
 | [ ] | 用户可以创建、编辑和删除文本高亮与笔记 | E8 | 尚无 Annotation 领域对象、表或接口 |
-| [ ] | PDF Reader 具有可选择文本的 text layer | E5 | 当前主要为 canvas 渲染，不能创建稳定文本高亮 |
+| [-] | PDF Reader 具有可选择文本的 text layer | E5 | 书籍与论文 PDF 已叠加 text layer，可选中复制；扫描件会提示能力降级。高亮标注仍未做 |
 | [ ] | PDF Annotation 可以在电脑、手机和 iPad 间同步 | E8 | 依赖 locator、revision、change cursor 和客户端实现 |
 | [ ] | PDF 手写以归一化矢量笔迹保存和同步 | E8 | 尚无 Ink schema 或渲染层 |
 | [ ] | 文件 revision 改变后能够重映射或隔离旧标注 | E8 | 尚无 Content Revision 与 orphaned annotation 流程 |
@@ -248,13 +248,13 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以创建标签 | E1 | 已实现 |
-| [x] | 用户可以给内容打标签 | E2 | 已实现 |
-| [x] | 用户可以创建书架 | E1 | 已实现 |
-| [x] | 用户可以把内容加入书架 | E2 | 已实现 |
-| [x] | 用户可以把内容移出书架 | E1 | 后端已支持 |
-| [x] | 用户可以自然地在主路径中使用书架和标签 | E3 | 三类 detail 已接入标签 / 书架管理，Web 也新增整理页承接书架与标签浏览 |
-| [x] | 用户可以把标签作为浏览入口 | E3 | 整理页已支持选择 tag 后列出关联 book / manga / paper 内容 |
+| [-] | 用户可以创建标签 | E1 | v1 API 已有实例级标签；Web 入口尚未按馆藏落地 |
+| [-] | 用户可以给内容打标签 | E2 | v1 API 已支持；Web 主路径尚未接入 |
+| [-] | 用户可以创建书架 | E1 | v1 API 已有全局书架；Web 入口尚未按馆藏落地 |
+| [-] | 用户可以把内容加入书架 | E2 | v1 API 已支持；Web 主路径尚未接入 |
+| [-] | 用户可以把内容移出书架 | E1 | 后端已支持；Web 主路径尚未接入 |
+| [ ] | 用户可以自然地在主路径中使用书架和标签 | E3 | 当前 main 没有馆藏内书架/标签 UI，也没有全局整理页 |
+| [ ] | 用户可以把标签作为浏览入口 | E3 | 当前 Web 没有标签浏览页 |
 | [ ] | 每个 Shelf 明确属于一个 Collection 和一个用户 | E3 | 当前 `shelves` 只有 `user_id`，没有 `collection_id` |
 | [ ] | Shelf 只能包含所属馆藏中的内容 | E3 | 当前 shelf item 可以跨 legacy library 混装，且缺内容 FK |
 | [ ] | 现有跨馆藏 Shelf 具有可审计的拆分迁移流程 | E3 | 需要按内容所属馆藏拆分；空 Shelf 需要用户选择 |
@@ -295,7 +295,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | Web 端 shell 提供全局搜索入口 | E2 | 共享 top bar 已提供全局 query field，并跳转到 Search 页带入 query |
 | [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives；规范见 [Web System](../design/web-system.md) |
 | [x] | 当前 Web 页面完成统一视觉翻新 | E3 | 登录、Dashboard、馆藏、搜索、详情页、Reader、Workbench 已完成第一版视觉收口 |
-| [ ] | Web 导航使用“馆藏 / 书架 / 搜索”的正式术语 | E1 | 当前 `/collections` 仍叫“书架”，`/organization` 才承载真实 Shelf，`/search` 导航又叫“发现” |
+| [-] | Web 导航使用“馆藏 / 书架 / 搜索”的正式术语 | E1 | 导航已改为“馆藏 / 搜索”；馆藏内书架入口仍等 Collection scope 落地 |
 | [-] | Web 端拥有统一的 loading / empty / error 表达 | E3 | 主要页面已统一，仍未覆盖所有未来页面 |
 
 ### 4.2 Home Experience
@@ -304,14 +304,14 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 |---|---|---:|---|
 | [x] | 首页可以进入各馆藏 | E1 | 已实现 |
 | [x] | 首页是 dashboard，而不是简单入口页 | E3 | 已完成第一版 |
-| [-] | 首页可以展示 continue reading | E2 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
+| [x] | 首页可以展示 continue reading | E2 | 首页通过服务端摘要展示跨类型继续阅读和保存时间 |
 | [x] | 首页可以展示 recent additions / activity | E2 | Dashboard 已展示 recent additions、recently opened 和阅读状态摘要，当前仍以首页 summary 为主 |
 
 ### 4.3 Admin Experience
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [-] | 管理员可以管理用户 | E2 | 当前 Workbench 先恢复可见性，增删改 UI 待补 |
+| [-] | 管理员可以管理用户 | E2 | Workbench 用户分区可创建账号和重置密码；删除账号仍未做 |
 | [x] | 管理员可以管理馆藏 | E2 | Workbench 已有 legacy Library create / edit / scan / delete 基线 |
 | [x] | 管理员可以从已挂载目录中选择内容来源 | E2 | 已实现路径浏览、来源选择和冲突预检 |
 | [x] | 管理员可以给既有馆藏追加 / 移除来源目录 | E2 | Workbench 已接入 per-library ingestion source 创建与删除，后端会维护 primary source 并拒绝删除 |
@@ -325,23 +325,23 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 |---|---|---:|---|
 | [x] | Web 端具备书籍 detail surface | E2 | 已实现 |
 | [x] | Web 端具备论文 detail surface | E2 | 已实现 |
-| [x] | Web 端具备漫画 detail + chapter preview surface | E2 | 已实现 |
+| [x] | Web 端具备漫画 detail + chapter preview surface | E2 | Detail 展示系列与章节列表，不再内嵌整章页图 |
 | [x] | Web 端 detail 页面会展示当前 metadata source | E1 | 书籍 / 漫画 / 论文 detail 已统一展示 |
 | [x] | 管理员可以在 detail 页面触发 metadata refresh | E2 | 三类 detail 已统一接入 refresh action |
 | [-] | 管理员可以在 detail 页面查看 metadata refresh 历史结果 | E2 | 当前只展示最新一条 refresh job/message/error code，没有完整历史列表 |
 | [x] | 书籍遵循 browse -> detail -> read | E5 | EPUB/PDF/TXT 书籍已统一到 detail -> shared reader route |
 | [x] | 论文遵循 browse -> detail -> read | E5 | 论文 detail 和 shared reader route 都已接通 |
-| [-] | Web 端阅读路径在三类内容间保持一致 | E3 | 书籍与论文已经统一到 detail -> dedicated reader route，漫画 reader 和整体交互细节仍待继续收敛 |
+| [x] | Web 端阅读路径在三类内容间保持一致 | E3 | 书籍、论文和漫画都走 Browse → Detail → Reader |
 
 ### 4.5 Collection Organization Journeys
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以在 Web 端管理书架 | E2 | 整理页和 detail organization panel 已支持创建书架、加入内容和移除内容 |
-| [x] | 用户可以查看书架详情 | E2 | 整理页选择书架后会展示该书架内的 book / manga / paper 内容 |
-| [x] | 用户可以在内容主路径中使用书架动作 | E2 | Book / Manga / Paper detail 都已接入书架 membership 动作 |
-| [x] | 用户可以在内容主路径中使用标签动作 | E2 | Book / Manga / Paper detail 都已接入标签创建、加入和移除动作 |
-| [x] | 用户可以从标签开始浏览内容 | E3 | 整理页选择标签后会通过 tag items 汇总关联内容 |
+| [ ] | 用户可以在 Web 端管理书架 | E2 | 当前 main 没有书架管理页 |
+| [ ] | 用户可以查看书架详情 | E2 | 当前 main 没有书架详情页 |
+| [ ] | 用户可以在内容主路径中使用书架动作 | E2 | Detail 尚未接入书架 membership 动作 |
+| [ ] | 用户可以在内容主路径中使用标签动作 | E2 | Detail 尚未接入标签动作 |
+| [ ] | 用户可以从标签开始浏览内容 | E3 | 当前 Web 没有标签浏览入口 |
 | [ ] | 用户从某个馆藏进入该馆藏的书架 | E3 | 当前书架与标签是全局独立页面 |
 | [ ] | 馆藏内书架不展示或接收其他馆藏内容 | E2 | 目标 Collection scope 尚未实现 |
 

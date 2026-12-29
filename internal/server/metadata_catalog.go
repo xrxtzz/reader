@@ -123,7 +123,10 @@ func (s *Server) resolveLibraryMetadataPreferences(lib *model.Library) {
 
 func (s *Server) resolveProviderOrder(configured []string, available []string) []string {
 	if configured == nil {
-		return append([]string(nil), available...)
+		if len(available) == 0 {
+			return []string{}
+		}
+		return append([]string{}, available...)
 	}
 
 	valid := make([]string, 0, len(configured))

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentProxy, RefProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
+import type { TextLayer } from 'pdfjs-dist';
 
 export interface PdfOutlineItem {
   id: string;
@@ -97,7 +98,9 @@ export function PdfReaderSurface({
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textLayerRef = useRef<HTMLDivElement | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
+  const textLayerTaskRef = useRef<TextLayer | null>(null);
 
   const [documentProxy, setDocumentProxy] = useState<PDFDocumentProxy | null>(null);
   const [pageCount, setPageCount] = useState(pageCountHint ?? 0);
@@ -105,6 +108,7 @@ export function PdfReaderSurface({
   const [loading, setLoading] = useState(true);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState('');
+  const [textLayerAvailable, setTextLayerAvailable] = useState(true);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -238,8 +242,40 @@ export function PdfReaderSurface({
         });
         renderTaskRef.current = renderTask;
         await renderTask.promise;
+
+        const textContainer = textLayerRef.current;
+        if (textContainer) {
+          textLayerTaskRef.current?.cancel();
+          textContainer.replaceChildren();
+          textContainer.style.width = `${Math.ceil(viewport.width)}px`;
+          textContainer.style.height = `${Math.ceil(viewport.height)}px`;
+          textContainer.style.setProperty('--total-scale-factor', String(viewport.scale));
+          try {
+            const pdfjs = await import('pdfjs-dist');
+            const textContent = await pdfPage.getTextContent();
+            const hasText = textContent.items.some((item) => 'str' in item && String(item.str || '').trim());
+            if (!hasText) {
+              setTextLayerAvailable(false);
+            } else {
+              const textLayer = new pdfjs.TextLayer({
+                textContentSource: textContent,
+                container: textContainer,
+                viewport,
+              });
+              textLayerTaskRef.current = textLayer;
+              await textLayer.render();
+              if (active) {
+                setTextLayerAvailable(true);
+              }
+            }
+          } catch {
+            if (active) {
+              setTextLayerAvailable(false);
+            }
+          }
+        }
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to render PDF page';
+        const message = err instanceof Error ? err.message : '页面渲染失败';
         if (active && !message.toLowerCase().includes('cancel')) {
           setError(message);
         }
@@ -263,15 +299,23 @@ export function PdfReaderSurface({
   return (
     <div className="pdf-reader">
       {error ? <p className="form-error">{error}</p> : null}
-      {loading ? <p className="muted-copy">Opening PDF…</p> : null}
-      {rendering && !loading ? <p className="muted-copy">Rendering page…</p> : null}
+      {loading ? <p className="muted-copy">正在打开 PDF…</p> : null}
+      {rendering && !loading ? <p className="muted-copy">正在渲染页面…</p> : null}
+      {!loading && !textLayerAvailable ? (
+        <p className="muted-copy">当前页面没有可选文字。扫描件无法选中、复制或作为标注目标；当前也不能高亮或标注。</p>
+      ) : (
+        <p className="muted-copy">当前可以选中和复制文字，还不能高亮或标注。</p>
+      )}
 
       <div ref={containerRef} className="pdf-canvas-shell">
-        <canvas
-          ref={canvasRef}
-          className="pdf-canvas"
-          aria-label={`${title} PDF page ${effectivePage}${effectivePageCount ? ` of ${effectivePageCount}` : ''}`}
-        />
+        <div className="pdf-page-layers">
+          <canvas
+            ref={canvasRef}
+            className="pdf-canvas"
+            aria-label={`${title} PDF page ${effectivePage}${effectivePageCount ? ` of ${effectivePageCount}` : ''}`}
+          />
+          <div ref={textLayerRef} className="textLayer pdf-text-layer" />
+        </div>
       </div>
     </div>
   );
