@@ -65,6 +65,7 @@ describe('PaperRead', () => {
   it('uses the PDF outline as paper navigation and persists page-based progress', async () => {
     vi.spyOn(api, 'getPaper').mockResolvedValue({
       id: 'paper-1',
+      library_id: 'library-1',
       title: 'Attention Is All You Need',
       authors: [{ name: 'Researcher' }],
       year: 2017,

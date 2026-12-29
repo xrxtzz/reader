@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
+import { organizationApi } from '../api/organization';
 import { useAuthStore } from '../store/auth';
 import BookDetail from './BookDetail';
 
@@ -30,6 +31,9 @@ function renderBookDetail() {
 
 describe('BookDetail metadata refresh', () => {
   beforeEach(() => {
+    vi.spyOn(organizationApi, 'item').mockResolvedValue({ tags: [], shelves: [] });
+    vi.spyOn(organizationApi, 'shelves').mockResolvedValue([]);
+    vi.spyOn(organizationApi, 'tags').mockResolvedValue([]);
     useAuthStore.setState({
       ...initialAuthState,
       isAuthenticated: true,

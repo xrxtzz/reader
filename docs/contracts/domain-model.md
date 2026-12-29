@@ -2,7 +2,7 @@
 status: normative
 scope: target
 owner: platform
-last_verified: "2026-07-10"
+last_verified: "2026-12-29"
 supersedes:
   - docs/platform-contract.md
 ---
@@ -298,6 +298,7 @@ interface ShelfItem {
 4. 同一 Shelf 中 `(item.type, item.id)` 唯一。
 5. `position` 在 Shelf 内形成稳定顺序；重排必须是原子动作。
 6. `collection_members` 只对仍能访问父 Collection 的用户可见，不能借公开 Shelf 绕过馆藏权限。
+7. 只有 owner 可以修改 Shelf；`private` Shelf 只对 owner 可见。
 
 产品可以提供“我的全部书架”页面，但它只能是跨 Collection 的聚合视图。创建、编辑、排序和成员校验仍在单个 Collection 内完成。
 
@@ -320,7 +321,7 @@ interface Tag {
 
 目标规则：
 
-- `collection_shared` tag 对馆藏可见，`owner_user_id` 为空；
+- `collection_shared` tag 对馆藏可见，`owner_user_id` 为空，由拥有该 Collection 管理权限的用户维护；
 - `personal` tag 只对拥有者可见，`owner_user_id` 必填；
 - assignment 只能指向同一 Collection 的 CatalogItem；
 - 同 scope 下名称唯一性至少限定在 `collection_id`，personal tag 还需限定 `owner_user_id`。

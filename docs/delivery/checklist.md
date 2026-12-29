@@ -109,8 +109,8 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以声明馆藏的默认导入策略 | E1 | import policy 已接入；目标上 Source 可覆盖默认值 |
 | [x] | 用户可以管理谁能访问某个馆藏 | E3 | legacy library 已支持 `public/private` 可见性和账号绑定；内容、进度、书签、书架 item、内容标签和搜索都按 public 或 `library_access` 校验；非管理员看不到馆藏 `path` / `sources`；书籍、漫画、论文列表、搜索和 OPDS 目录对管理员都跳过 `library_access` 过滤。保存语义与升级说明见 [Legacy Compatibility](../contracts/legacy-compatibility.md) |
 | [x] | 产品文档已把 Collection / 馆藏定义为正式概念 | E1 | 已建立正式术语、领域模型和 compatibility 文档 |
-| [ ] | Web 用户文案不再把馆藏称作书架 | E1 | `/collections` 当前仍显示“书架”，与真实 Shelf 冲突 |
-| [ ] | 新版公共 API 提供正式 Collection transport | E5 | 当前仍使用 `/api/v1/libraries` 与 `library_id` |
+| [x] | Web 用户文案不再把馆藏称作书架 | E1 | 导航、馆藏列表和 Dashboard 已统一使用“馆藏” |
+| [-] | 新版公共 API 提供正式 Collection transport | E5 | 仅 Organization 使用 `/api/v2/collections/{collection_id}`；馆藏本身仍使用 `/api/v1/libraries` |
 
 ### 3.4 Content Intake & Ingestion
 
@@ -209,7 +209,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 书籍有独立 detail 页面 | E5 | 新 Web 基线已补上 |
 | [x] | 漫画有独立 detail 页面 | E2 | 已实现 |
 | [x] | 论文有独立 detail 页面 | E5 | 新 Web 基线已补上 |
-| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 已展示 metadata 和阅读、下载或章节访问；resume 只覆盖书籍；尚无书架与标签入口 |
+| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 已展示 metadata、书架与标签和阅读、下载或章节访问；resume 只覆盖书籍 |
 
 ### 3.9 Reading Access
 
@@ -248,19 +248,19 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [-] | 用户可以创建标签 | E1 | 仅 v1 API；实例级全局标签，只有管理员可删除 |
-| [-] | 用户可以给内容打标签 | E2 | 仅 v1 API；校验内容存在性与馆藏访问权，但任何有访问权的用户都能改动共享标签 |
-| [-] | 用户可以创建书架 | E1 | 仅 v1 API；书架不属于任何馆藏 |
-| [-] | 用户可以把内容加入书架 | E2 | 仅 v1 API；校验内容存在性与馆藏访问权 |
-| [-] | 用户可以把内容移出书架 | E1 | 仅 v1 API |
-| [ ] | 用户可以自然地在主路径中使用书架和标签 | E3 | Web 尚无入口；Shelf / Tag 也仍没有 Collection scope |
-| [ ] | 用户可以把标签作为浏览入口 | E3 | 尚无按标签列出内容的接口或页面 |
-| [ ] | 每个 Shelf 明确属于一个 Collection 和一个用户 | E3 | 当前 `shelves` 只有 `user_id`，没有 `collection_id` |
-| [ ] | Shelf 只能包含所属馆藏中的内容 | E3 | 当前 shelf item 可以跨 legacy library 混装，且缺内容 FK |
-| [ ] | 现有跨馆藏 Shelf 具有可审计的拆分迁移流程 | E3 | 需要按内容所属馆藏拆分；空 Shelf 需要用户选择 |
-| [ ] | 全局“我的书架”只是跨馆藏聚合视图 | E2 | 当前实现把 Shelf 本身建模成全局对象 |
-| [ ] | 全局“我的标签”只聚合有权访问的馆藏内 Tag | E2 | 当前 Tag 是实例级全局对象，尚无保留 collection context 的只读聚合 |
-| [ ] | Tag 的 Collection / User scope 已经稳定 | E3 | 当前 Tag 是实例级全局对象，目标 scope 尚待实现 |
+| [x] | 用户可以创建标签 | E1 | 馆藏内个人标签由用户自建自管；共享标签由管理员维护 |
+| [x] | 用户可以给内容打标签 | E2 | 只能使用标签所属馆藏的内容；详情页可直接操作 |
+| [x] | 用户可以创建书架 | E1 | 书架在馆藏内创建，默认仅自己可见 |
+| [x] | 用户可以把内容加入书架 | E2 | 可从书架页或内容详情页加入 |
+| [x] | 用户可以把内容移出书架 | E1 | 已支持 |
+| [-] | 用户可以自然地在主路径中使用书架和标签 | E3 | 详情页可操作，馆藏浏览页有入口；搜索和 Dashboard 尚未展示或提供组织动作，也没有批量操作 |
+| [x] | 用户可以把标签作为浏览入口 | E3 | 标签内容列表分页返回 ContentSummary，并直接进入 Detail |
+| [x] | 每个 Shelf 明确属于一个 Collection 和一个用户 | E3 | `/api/v2` 输出 `collection_id` 与 `owner_user_id`；存储沿用 `library_id` 映射 |
+| [x] | Shelf 只能包含所属馆藏中的内容 | E3 | v1、v2 与数据库触发器共同校验；删除内容时清理关联 |
+| [x] | 现有跨馆藏 Shelf 具有可审计的拆分迁移流程 | E3 | 迁移 `010` 拆分并记录审计映射；待处理项可由 owner 在 Web 处理 |
+| [x] | 全局“我的书架”只是跨馆藏聚合视图 | E2 | 按馆藏分组展示，写操作进入对应馆藏 |
+| [x] | 全局“我的标签”只聚合有权访问的馆藏内 Tag | E2 | 只读聚合，每项标明所属馆藏 |
+| [x] | Tag 的 Collection / User scope 已经稳定 | E3 | `personal | collection_shared`；旧全局标签已按馆藏拆分为共享标签 |
 
 ### 3.12 Operations & Health
 
@@ -295,7 +295,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | Web 端 shell 提供全局搜索入口 | E2 | 共享 top bar 已提供全局 query field，并跳转到 Search 页带入 query |
 | [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives；规范见 [Web System](../design/web-system.md) |
 | [x] | 当前 Web 页面完成统一视觉翻新 | E3 | 登录、Dashboard、馆藏、搜索、详情页、Reader、Workbench 已完成第一版视觉收口 |
-| [ ] | Web 导航使用“馆藏 / 书架 / 搜索”的正式术语 | E1 | 当前 `/collections` 仍叫“书架”，`/search` 导航又叫“发现” |
+| [x] | Web 导航使用“馆藏 / 书架 / 搜索”的正式术语 | E1 | 导航为馆藏、搜索、书架与标签 |
 | [-] | Web 端拥有统一的 loading / empty / error 表达 | E3 | 主要页面已统一，仍未覆盖所有未来页面 |
 
 ### 4.2 Home Experience
@@ -337,13 +337,13 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [ ] | 用户可以在 Web 端管理书架 | E2 | Web 尚未接入 |
-| [-] | 用户可以查看书架详情 | E2 | 仅 v1 API 返回可访问的 item 引用；Web 尚未接入 |
-| [ ] | 用户可以在内容主路径中使用书架动作 | E2 | detail 页面尚未接入 |
-| [ ] | 用户可以在内容主路径中使用标签动作 | E2 | detail 页面尚未接入 |
-| [ ] | 用户可以从标签开始浏览内容 | E3 | 尚未实现 |
-| [ ] | 用户从某个馆藏进入该馆藏的书架 | E3 | 当前 Shelf / Tag 是全局对象，也没有馆藏内入口 |
-| [ ] | 馆藏内书架不展示或接收其他馆藏内容 | E2 | 目标 Collection scope 尚未实现 |
+| [x] | 用户可以在 Web 端管理书架 | E2 | 支持创建、重命名、可见范围、排序和删除 |
+| [x] | 用户可以查看书架详情 | E2 | 一次请求返回有序 ContentSummary |
+| [x] | 用户可以在内容主路径中使用书架动作 | E2 | 三类详情页可加入、移出或新建书架 |
+| [x] | 用户可以在内容主路径中使用标签动作 | E2 | 三类详情页可添加或移除标签 |
+| [x] | 用户可以从标签开始浏览内容 | E3 | 馆藏页、聚合页和内容标签链接都进入标签结果 |
+| [x] | 用户从某个馆藏进入该馆藏的书架 | E3 | 馆藏浏览页和详情页都链接到该馆藏的书架与标签 |
+| [x] | 馆藏内书架不展示或接收其他馆藏内容 | E2 | 加入内容只列出本馆藏内容，服务端拒绝跨馆藏 item |
 
 ---
 
@@ -352,7 +352,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
 | [x] | 标准化产品与平台契约文档已成形 | E2 | 已按 product/contracts/architecture/design/delivery 分层 |
-| [-] | 内容 summary / detail 契约足够稳定供新端使用 | E5 | 仍在推进 |
+| [-] | 内容 summary / detail 契约足够稳定供新端使用 | E5 | Shelf 与 Tag 结果已返回 ContentSummary，其中 `links` 暂时指向 v1；Catalog v2 与 ContentDetail 尚未实现 |
 | [-] | Reading Memory 契约足够稳定供新端使用 | E5 | 目标模型已文档化，接口仍缺 revision、cursor、annotation 和 device |
 | [ ] | Android client readiness 达到可启动开发 | E5 | 未验证 |
 | [ ] | iOS client readiness 达到可启动开发 | E5 | 未验证 |

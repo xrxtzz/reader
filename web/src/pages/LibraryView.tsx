@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, authUrl } from '../api/client';
 import type { Book, Library, MangaSeries, Paper } from '../api/client';
 import { ContentCover, EmptyState, PageHeader, Panel, StatCard, StatusBadge } from '../components/ui';
+import { organizationPath } from '../features/organization/organization';
 import { useAuthStore } from '../store/auth';
 
 type LibraryItems =
@@ -115,6 +116,7 @@ export default function LibraryView() {
       <PageHeader
         title={library?.name || '馆藏'}
         description={library || !loading ? undefined : '正在载入馆藏…'}
+        actions={library ? <Link className="button button-secondary" to={organizationPath(library.id)}>书架与标签</Link> : undefined}
       />
 
       <div className="editorial-layout">
@@ -233,7 +235,7 @@ export default function LibraryView() {
             <div className="rail-link-grid">
               <Link className="feature-link" to="/collections">
                 <h3>全部馆藏</h3>
-                <p>回到书架。</p>
+                <p>返回馆藏列表。</p>
               </Link>
               <Link className="feature-link" to="/search">
                 <h3>搜索内容</h3>

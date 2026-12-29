@@ -155,6 +155,12 @@ func (s *Server) setupRoutes() {
 			r.Post("/shelves/{id}/items", s.handleAddShelfItem)
 			r.Delete("/shelves/{id}/items/{contentType}/{contentId}", s.handleRemoveShelfItem)
 
+			r.Get("/organization/migration", s.handleOrganizationMigration)
+			r.Post("/organization/migration/shelves/{id}", s.handleResolveShelfMigration)
+			r.Delete("/organization/migration/shelves/{id}", s.handleDiscardShelfMigration)
+			r.Post("/organization/migration/tags/{id}", s.handleResolveTagMigration)
+			r.Delete("/organization/migration/tags/{id}", s.handleDiscardTagMigration)
+
 			// Metadata refresh
 			r.Get("/metadata/providers", s.handleListMetadataProviders)
 			r.Post("/books/{id}/metadata/refresh", s.handleRefreshBookMetadata)
@@ -165,6 +171,8 @@ func (s *Server) setupRoutes() {
 			r.Get("/search", s.handleSearch)
 		})
 	})
+
+	s.mountOrganizationRoutes(r)
 
 	// OPDS (Basic Auth)
 	r.Route("/opds", func(r chi.Router) {

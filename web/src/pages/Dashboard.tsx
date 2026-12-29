@@ -426,7 +426,7 @@ export default function Dashboard() {
     return { background: `conic-gradient(${stops.join(', ')})` };
   }, [distribution, totalContent]);
   const heroResumeTarget = snapshot.continueReading[0]?.resumeHref || '/collections';
-  const heroResumeLabel = snapshot.continueReading[0] ? '继续阅读' : '打开书架';
+  const heroResumeLabel = snapshot.continueReading[0] ? '继续阅读' : '打开馆藏';
 
   return (
     <div className="dashboard-reference-page">
@@ -447,9 +447,9 @@ export default function Dashboard() {
 
       <div className="dashboard-reference-primary-grid">
         <section className="dashboard-reference-panel">
-          <DashboardSectionTitle title="继续阅读" action={{ label: '书架', to: '/collections' }} />
+          <DashboardSectionTitle title="继续阅读" action={{ label: '馆藏', to: '/collections' }} />
           {loading ? (
-            <div className="dashboard-panel-empty">正在整理…</div>
+            <div className="dashboard-panel-empty">正在载入…</div>
           ) : snapshot.continueReading.length > 0 ? (
             <div className="dashboard-reading-list">
               {snapshot.continueReading.map((item) => (
@@ -486,7 +486,7 @@ export default function Dashboard() {
             <div className="dashboard-compact-empty">
               <span>还没有在读内容</span>
               <Link className="dashboard-inline-link" to="/collections">
-                去书架
+                去馆藏
               </Link>
             </div>
           )}
@@ -495,7 +495,7 @@ export default function Dashboard() {
         <section className="dashboard-reference-panel">
           <DashboardSectionTitle title="最近加入" action={{ label: '全部', to: '/collections' }} />
           {loading ? (
-            <div className="dashboard-panel-empty">正在整理…</div>
+            <div className="dashboard-panel-empty">正在载入…</div>
           ) : snapshot.recentAdditions.length > 0 ? (
             <div className="dashboard-activity-list">
               {snapshot.recentAdditions.map((item) => (
@@ -518,7 +518,7 @@ export default function Dashboard() {
             <div className="dashboard-compact-empty">
               <span>还没有新内容</span>
               <Link className="dashboard-inline-link" to="/search">
-                去发现
+                去搜索
               </Link>
             </div>
           )}

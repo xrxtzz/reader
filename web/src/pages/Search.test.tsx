@@ -60,6 +60,7 @@ describe('Search', () => {
     vi.spyOn(api, 'getManga').mockResolvedValue({
       series: {
         id: 'manga-1',
+        library_id: 'library-1',
         title: 'Zeta Manga',
         author: 'M. Artist',
         description: 'Serialized city archive.',
@@ -79,6 +80,7 @@ describe('Search', () => {
     });
     vi.spyOn(api, 'getPaper').mockResolvedValue({
       id: 'paper-1',
+      library_id: 'library-1',
       title: 'Beta Paper',
       abstract: 'An abstract surfaced from a hydrated paper detail payload.',
       venue: 'NeurIPS',
@@ -173,6 +175,7 @@ describe('Search', () => {
     });
     vi.spyOn(api, 'getPaper').mockResolvedValue({
       id: 'paper-1',
+      library_id: 'library-1',
       title: 'Beta Paper',
       authors: [{ name: 'P. Researcher' }],
       year: 2026,

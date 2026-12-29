@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api, authUrl, bookReadPath } from '../api/client';
 import type { Book, ReadingProgress } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
+import { ContentOrganizationPanel } from '../features/organization/ContentOrganizationPanel';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import { ReaderIcon } from '../components/icons';
 import {
@@ -202,6 +203,8 @@ export default function BookDetail() {
           </div>
         </div>
       </Panel>
+
+      <ContentOrganizationPanel key={book.id} collectionId={book.library_id} type="book" id={book.id} />
 
       <ContentMetadataPanel
         metadataSource={book.metadata_source}

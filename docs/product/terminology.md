@@ -2,7 +2,7 @@
 status: normative
 scope: target
 owner: product
-last_verified: "2026-07-10"
+last_verified: "2026-12-29"
 supersedes:
   - docs/core-design.md
   - docs/platform-contract.md
@@ -250,7 +250,7 @@ PDF 等固定版面上的矢量笔迹 Annotation。笔迹使用页面归一化�
 - Shelf 由 `owner_user_id + collection_id` 确定作用域。
 - Shelf 只能包含同一 Collection 中的 CatalogItem。
 - Shelf 不等于 Collection，不是 Source，也不是访问权限边界。
-- 当前无 Collection context 或跨旧 Library 混装的 Shelf 属于 legacy migration debt。
+- 无 Collection context 或跨旧 Library 混装的 Shelf 属于 legacy migration debt，迁移方式见 [Legacy Compatibility](../contracts/legacy-compatibility.md)。
 
 ### 标签（Tag）
 

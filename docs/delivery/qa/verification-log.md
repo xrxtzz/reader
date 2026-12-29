@@ -16,7 +16,7 @@ supersedes:
 | 日期 | 范围 | 结果 | 证据 |
 |---|---|---|---|
 | 2026-12-29 | Go 全量测试 | 通过 | `go test ./...`、`go vet ./...` |
-| 2026-12-29 | Web 单元与组件测试 | 通过 | `npm test -- --run`，12 个文件、69 个用例通过 |
+| 2026-12-29 | Web 单元与组件测试 | 通过 | `npm test -- --run`，13 个文件、76 个用例通过 |
 | 2026-12-29 | Web 构建与 lint | 通过 | `npm run build`、`npm run lint` |
 | 2026-12-29 | 用户故事 HTTP E2E | 通过 | `scripts/e2e-user-stories.mjs` 使用 `testdata/fixtures`，29 项检查通过 |
 
@@ -55,11 +55,21 @@ supersedes:
 
 2026-12-29 验证：
 
-- Go 测试覆盖进度、书签、内容标签和书架 item 的存在性与访问校验，标签删除仅限管理员，非管理员馆藏响应不含 `path` / `sources`，搜索在分页前过滤。
+- Go 测试覆盖进度、书签的存在性与访问校验（书架和标签见 QA-004），非管理员馆藏响应不含 `path` / `sources`，搜索在分页前过滤。
 - 无头 Chrome 实际操作：错误密码留在登录页并显示错误；馆藏列表和浏览页不显示存储路径；Workbench 只改名称时不提交授权字段，切换为指定用户可见时从空名单开始保存。
 - Workbench 新增来源后，放入该目录的新文件无需重启即被 watcher 扫描入库；来源监听开关会持久化。
 - 两个读者账号分别验证私有馆藏在列表、详情、阅读器和搜索中的可见性。
 - `TestOPDSCatalogAdminSeesPrivateLibraries` 验证：私有馆藏没有 `library_access` 记录时，管理员的书籍列表计数和 OPDS 目录都包含其中的书，普通读者两者都看不到。
+
+### QA-004 馆藏内书架与标签
+
+2026-12-29 验证：
+
+- `internal/db/organization_migration_test.go` 覆盖 Shelf 的单馆藏、跨馆藏、空、孤儿和访问冲突，以及 Tag 的单馆藏、跨馆藏、未使用、孤儿和归一化重名，并验证迁移回滚。
+- `TestCollectionScopedOrganizationMigrationAvoidsExistingSuffixes` 验证：同一馆藏已有 `One`、`one`、`one (2)`、`one (3)` 时，迁移把重复的 `one` 改成 `one (4)`，唯一索引可以建立。
+- `internal/server/organization_test.go` 覆盖访问校验、跨馆藏拒绝、私有书架与个人标签隔离、共享标签权限、排序、v1 adapter 和迁移待处理队列。
+- HTTP E2E 对书籍、漫画和论文分别创建并关联书架和标签，检查书架详情与标签结果返回 ContentSummary。
+- 无头 Chrome 在升级旧数据库后的实例上实际操作：处理迁移待处理项；从馆藏浏览页进入书架并新建、加入、排序、改名、移出和删除；三类详情页加入书架并打标签；按标签浏览；普通读者看不到他人的个人标签和私有书架，他人公开书架只读。打开书架时没有逐项请求内容详情。
 
 ## 4. 当前证据缺口
 

@@ -4810,3 +4810,121 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+.organization-stack,
+.organization-section {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.organization-section {
+  gap: 10px;
+}
+
+.organization-heading {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.organization-form,
+.organization-toolbar,
+.organization-chips,
+.organization-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.organization-form .text-input {
+  flex: 1 1 160px;
+  min-width: 0;
+  width: auto;
+}
+
+.organization-form .select-input,
+.organization-toolbar .select-input {
+  flex: 0 1 160px;
+  min-width: 0;
+  width: auto;
+}
+
+.organization-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  max-width: 100%;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.organization-chip span {
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+.organization-chip:hover,
+.organization-chip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.organization-chip[aria-pressed='true']::before {
+  content: '✓';
+}
+
+.organization-chip:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.organization-chip.is-compact {
+  min-height: 22px;
+  padding: 1px 8px;
+  font-size: 0.74rem;
+}
+
+.organization-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.organization-item .shelf-book-card {
+  flex: 1 0 auto;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.organization-item .card-copy h3 {
+  overflow-wrap: anywhere;
+}
+
+.organization-item .cover-frame {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.organization-item-actions {
+  gap: 4px;
+}
+
+.organization-item-actions .button {
+  padding-inline: 8px;
+}

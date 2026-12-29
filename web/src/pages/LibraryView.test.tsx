@@ -109,6 +109,7 @@ describe('LibraryView', () => {
     const getMangaList = vi.spyOn(api, 'getMangaList').mockResolvedValue([
       {
         id: 'manga-1',
+        library_id: 'library-manga',
         title: 'Library Manga',
         author: 'M. Artist',
         chapter_count: 3,
@@ -117,6 +118,7 @@ describe('LibraryView', () => {
     const getPapers = vi.spyOn(api, 'getPapers').mockResolvedValue([
       {
         id: 'paper-1',
+        library_id: 'library-papers',
         title: 'Library Paper',
         year: 2026,
         venue: 'ACL',

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, authUrl, paperReadPath } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
+import { ContentOrganizationPanel } from '../features/organization/ContentOrganizationPanel';
 import type { Paper, PaperCitation } from '../api/client';
 import { ReaderIcon } from '../components/icons';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
@@ -127,6 +128,8 @@ export default function PaperDetail() {
           </div>
         )}
       </Panel>
+
+      <ContentOrganizationPanel key={paper.id} collectionId={paper.library_id} type="paper" id={paper.id} />
 
       <ContentMetadataPanel
         metadataSource={paper.metadata_source}
