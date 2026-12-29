@@ -35,6 +35,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, { ...options, headers });
 
   if (response.status === 401) {
+    if (path === '/auth/login') {
+      const failure = await extractError(response);
+      throw new ApiError(failure.message || '用户名或密码不正确', 401, failure.body);
+    }
+
     const refreshed = await tryRefresh();
     if (refreshed) {
       const retryHeaders = new Headers(options?.headers);
@@ -132,7 +137,7 @@ export type JobStage = 'accepted' | 'staged' | 'importing' | 'scanning' | 'refre
 export type JobSourceType = 'library_scan_request' | 'watch_folder' | 'upload' | 'scheduler' | 'manual_import' | 'metadata_refresh_request' | 'processing_sweep';
 export type SearchResultType = 'book' | 'manga' | 'paper';
 export type LibrarySourceStatus = 'available' | 'missing' | 'invalid' | 'inaccessible';
-export type ReadingContentType = 'book' | 'manga' | 'paper';
+export type ReadingContentType = 'book' | 'manga' | 'paper' | 'manga_chapter';
 
 export interface Library {
   id: string;
@@ -317,6 +322,7 @@ export interface Book {
 
 export interface MangaSeries {
   id: string;
+  library_id?: string;
   title: string;
   title_original?: string;
   author?: string;
@@ -345,6 +351,7 @@ export interface PaperAuthor {
 
 export interface Paper {
   id: string;
+  library_id?: string;
   title: string;
   abstract?: string;
   doi?: string;
@@ -370,14 +377,45 @@ export interface User {
   created_at: string;
 }
 
+export interface ContentSummary {
+  id: string;
+  type: SearchResultType;
+  title: string;
+  subtitle?: string;
+  excerpt?: string;
+  library_id?: string;
+  library_name?: string;
+  format?: string;
+  cover_url?: string;
+  meta?: string;
+  year?: number;
+  venue?: string;
+  chapter_count?: number;
+  added_at?: string;
+  resume_href: string;
+  detail_href: string;
+  progress?: ReadingProgress | null;
+  score?: number;
+}
+
 export interface SearchResponse {
   query: string;
-  results: Array<{
+  results: Array<ContentSummary & {
     id: string;
     type: SearchResultType;
     score: number;
   }>;
   total: number;
+  summaries?: boolean;
+}
+
+export interface DashboardResponse {
+  continue_reading: ContentSummary[];
+  recent_additions: ContentSummary[];
+  recent_opened: ContentSummary[];
+  totals: Record<'book' | 'manga' | 'paper', number>;
+  active_count: number;
+  finished_count: number;
 }
 
 export const api = {
@@ -389,6 +427,12 @@ export const api = {
 
   getMe: () => request<User>('/auth/me'),
   getUsers: () => request<User[]>('/users'),
+  createUser: (data: { username: string; password: string; role?: UserRole }) =>
+    request<User>('/users', { method: 'POST', body: JSON.stringify(data) }),
+  updateUser: (id: string, data: { password?: string; role?: UserRole }) =>
+    request<User>(`/users/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  getDashboard: () => request<DashboardResponse>('/dashboard'),
+  getContinueReading: (limit = 8) => request<ContentSummary[]>(`/progress/continue?limit=${limit}`),
 
   getLibraries: () => request<Library[]>('/libraries'),
   getLibrary: (id: string) => request<Library>(`/libraries/${id}`),
@@ -547,4 +591,8 @@ export function bookReadPath(bookId: string): string {
 
 export function paperReadPath(paperId: string): string {
   return `/papers/${paperId}/read`;
+}
+
+export function mangaChapterReadPath(seriesId: string, chapterId: string): string {
+  return `/manga/${seriesId}/chapters/${chapterId}/read`;
 }

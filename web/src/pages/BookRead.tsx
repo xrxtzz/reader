@@ -27,6 +27,8 @@ import {
   serializePdfPosition,
   serializeTxtPosition,
 } from '../components/readers/book-reader';
+import { loadReaderPreferences, saveReaderPreferences } from '../lib/reader-prefs';
+import { useProgressSave } from '../lib/progress-save';
 import { installTouchSwipe } from '../components/readers/swipe';
 import type { Book as EpubBook, Location, NavItem, Rendition } from 'epubjs';
 
@@ -474,24 +476,40 @@ export default function BookRead() {
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfPageCount, setPdfPageCount] = useState(0);
   const [pdfJumpPage, setPdfJumpPage] = useState('1');
-  const [pdfZoom, setPdfZoom] = useState(1);
+  const initialPrefs = loadReaderPreferences();
+  const [pdfZoom, setPdfZoom] = useState(initialPrefs.pdfZoom);
   const [epubToc, setEpubToc] = useState<FlattenedEpubTocItem[]>([]);
   const [epubTocQuery, setEpubTocQuery] = useState('');
   const [epubLocationCount, setEpubLocationCount] = useState(0);
-  const [epubFontScale, setEpubFontScale] = useState(1);
-  const [epubSpreadPreference, setEpubSpreadPreference] = useState<EpubSpreadPreference>('auto');
+  const [epubFontScale, setEpubFontScale] = useState(initialPrefs.epubFontScale);
+  const [epubSpreadPreference, setEpubSpreadPreference] = useState<EpubSpreadPreference>(initialPrefs.epubSpread);
   const [epubViewport, setEpubViewport] = useState<EpubViewport>({ width: 0, height: 0 });
   const [txtContent, setTxtContent] = useState('');
-  const [readerFontFamily, setReaderFontFamily] = useState<ReaderFontFamily>(DEFAULT_READER_FONT_FAMILY);
-  const [textScale, setTextScale] = useState(1);
-  const [textLineHeight, setTextLineHeight] = useState(1.8);
-  const [textColumnWidth, setTextColumnWidth] = useState(46);
-  const [readerTheme, setReaderTheme] = useState<ReaderTheme>('paper');
+  const [readerFontFamily, setReaderFontFamily] = useState<ReaderFontFamily>(initialPrefs.fontFamily);
+  const [textScale, setTextScale] = useState(initialPrefs.textScale);
+  const [textLineHeight, setTextLineHeight] = useState(initialPrefs.lineHeight);
+  const [textColumnWidth, setTextColumnWidth] = useState(initialPrefs.columnWidth);
+  const [readerTheme, setReaderTheme] = useState<ReaderTheme>(initialPrefs.theme);
   const [loading, setLoading] = useState(true);
   const [readerLoading, setReaderLoading] = useState(false);
   const [error, setError] = useState('');
   const [bookmarkNote, setBookmarkNote] = useState('');
   const epubViewportReady = epubViewport.width > 0 && epubViewport.height > 0;
+  const { saveError, saveProgress, retrySave } = useProgressSave('book', bookId);
+
+  useEffect(() => {
+    saveReaderPreferences({
+      ...loadReaderPreferences(),
+      theme: readerTheme,
+      fontFamily: readerFontFamily,
+      textScale,
+      lineHeight: textLineHeight,
+      columnWidth: textColumnWidth,
+      epubFontScale,
+      epubSpread: epubSpreadPreference,
+      pdfZoom,
+    });
+  }, [epubFontScale, epubSpreadPreference, pdfZoom, readerFontFamily, readerTheme, textColumnWidth, textLineHeight, textScale]);
 
   const {
     bookmarks,
@@ -810,7 +828,7 @@ export default function BookRead() {
           };
 
           setProgress((previous) => nextProgressState(bookId, previous, payload));
-          void api.updateProgress('book', bookId, payload);
+          void saveProgress(payload);
         });
 
         await epubBook.ready;
@@ -846,7 +864,7 @@ export default function BookRead() {
           };
 
           setProgress((previous) => nextProgressState(bookId, previous, payload));
-          void api.updateProgress('book', bookId, payload);
+          void saveProgress(payload);
         }).catch(() => undefined);
       } catch (err) {
         if (active) {
@@ -882,7 +900,7 @@ export default function BookRead() {
       epubBookRef.current = null;
       epubLocationRef.current = null;
     };
-  }, [book, bookId, epubViewportReady, initialEpubCfi]);
+  }, [book, bookId, epubViewportReady, initialEpubCfi, saveProgress]);
 
   useEffect(() => {
     if (book?.format !== 'epub' || !renditionRef.current) {
@@ -975,7 +993,7 @@ export default function BookRead() {
     }
 
     setProgress((previous) => nextProgressState(bookId, previous, data));
-    await api.updateProgress('book', bookId, data);
+    await saveProgress(data);
   }
 
   async function goToPdfPage(nextPage: number) {
@@ -1010,7 +1028,7 @@ export default function BookRead() {
     };
 
     setProgress((previous) => nextProgressState(bookId, previous, payload));
-    void api.updateProgress('book', bookId, payload);
+    void saveProgress(payload);
   }
 
   function scrollTxtByViewport(direction: 1 | -1) {
@@ -1299,6 +1317,7 @@ export default function BookRead() {
     settingsPanelContent = (
       <div className="reader-panel-stack">
         <section className="reader-panel-section">
+          <p className="reader-panel-copy">这些设置保存在本机，不会随账号同步。</p>
           <h3 className="reader-section-title">主题</h3>
           <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
         </section>
@@ -1400,6 +1419,7 @@ export default function BookRead() {
     settingsPanelContent = (
       <div className="reader-panel-stack">
         <section className="reader-panel-section">
+          <p className="reader-panel-copy">这些设置保存在本机，不会随账号同步。</p>
           <h3 className="reader-section-title">主题</h3>
           <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
         </section>
@@ -1446,14 +1466,17 @@ export default function BookRead() {
         <pre className="txt-stage-content">{txtContent || '当前文件没有可显示的文本内容。'}</pre>
       </div>
     );
+    const txtStage = txtStageRef.current;
+    const txtCanScroll = !!txtStage && txtStage.scrollHeight - txtStage.clientHeight > 1;
+    const txtProgressUnknown = !!txtContent && !txtCanScroll;
     navigation = {
       mode: 'scroll' as const,
-      positionLabel: txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}%` : '文件开头',
-      progressValue: txtPosition?.scroll_ratio ?? progress?.progress ?? 0,
-      progressLabel: `${Math.round((txtPosition?.scroll_ratio ?? progress?.progress ?? 0) * 100)}%`,
+      positionLabel: txtProgressUnknown ? '全文可见' : (txtPosition ? `${Math.round(txtPosition.scroll_ratio * 100)}%` : '文件开头'),
+      progressValue: txtProgressUnknown ? undefined : (txtPosition?.scroll_ratio ?? progress?.progress ?? 0),
+      progressLabel: txtProgressUnknown ? '位置可用、百分比未知' : `${Math.round((txtPosition?.scroll_ratio ?? progress?.progress ?? 0) * 100)}%`,
       helperLabel: 'Space / Shift+Space 滚动，N/B/S 右栏',
-      previousLabel: '上翻',
-      nextLabel: '下翻',
+      previousLabel: '上一段',
+      nextLabel: '下一段',
       canPrevious: true,
       canNext: true,
       onPrevious: () => scrollTxtByViewport(-1),
@@ -1482,6 +1505,7 @@ export default function BookRead() {
     settingsPanelContent = (
       <div className="reader-panel-stack">
         <section className="reader-panel-section">
+          <p className="reader-panel-copy">这些设置保存在本机，不会随账号同步。</p>
           <h3 className="reader-section-title">主题</h3>
           <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
         </section>
@@ -1533,7 +1557,7 @@ export default function BookRead() {
     <div className="reader-panel-stack">
       <section className="reader-panel-section">
         <label className="reader-note-field">
-          <span>当前位置笔记</span>
+          <span>当前位置书签备注</span>
           <textarea
             value={bookmarkNote}
             onChange={(event) => setBookmarkNote(event.target.value)}
@@ -1547,15 +1571,15 @@ export default function BookRead() {
             onClick={() => void handleCreateBookmark(bookmarkNote.trim())}
             disabled={!bookmarkNote.trim() || bookmarksSaving}
           >
-            {bookmarksSaving ? '保存中…' : '保存笔记'}
+            {bookmarksSaving ? '保存中…' : '保存书签备注'}
           </button>
         </div>
       </section>
       <section className="reader-panel-section">
         {bookmarksLoading ? (
-          <p className="reader-panel-copy">正在读取笔记…</p>
+          <p className="reader-panel-copy">正在读取书签备注…</p>
         ) : notedBookmarks.length === 0 ? (
-          <p className="reader-panel-empty">还没有笔记。</p>
+          <p className="reader-panel-empty">还没有书签备注。</p>
         ) : (
           <div className="reader-bookmark-list">
             {notedBookmarks.map((bookmark) => (
@@ -1658,7 +1682,7 @@ export default function BookRead() {
   );
 
   rightPanels = [
-    { id: 'notes', label: '笔记', content: notesPanelContent },
+    { id: 'bookmark-notes', label: '书签备注', content: notesPanelContent },
     { id: 'bookmarks', label: '书签', content: bookmarksPanelContent },
     { id: 'settings', label: '设置', content: settingsPanelContent },
   ];
@@ -1674,6 +1698,12 @@ export default function BookRead() {
       readerTheme={readerTheme}
       navigation={navigation}
       readerLoadingCopy={readerLoading ? `正在打开 ${book.format.toUpperCase()}…` : undefined}
+      readerStatus={saveError ? (
+        <span>
+          进度保存失败
+          <button type="button" className="button button-secondary button-compact" onClick={retrySave}>重试</button>
+        </span>
+      ) : null}
       readerContent={readerContent}
       surfaceStyle={surfaceStyle}
       surfaceClassName={book.format === 'txt' ? 'reader-surface-text' : 'reader-surface-document'}

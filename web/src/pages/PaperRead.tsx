@@ -20,6 +20,8 @@ import {
   pdfProgress,
   serializePdfPosition,
 } from '../components/readers/book-reader';
+import { loadReaderPreferences, saveReaderPreferences } from '../lib/reader-prefs';
+import { useProgressSave } from '../lib/progress-save';
 
 function clampZoom(value: number) {
   return Math.min(Math.max(Number(value.toFixed(2)), 0.75), 1.85);
@@ -85,8 +87,14 @@ export default function PaperRead() {
   const [pageCount, setPageCount] = useState(0);
   const [pageInput, setPageInput] = useState('1');
   const [outline, setOutline] = useState<PdfOutlineItem[]>([]);
-  const [zoom, setZoom] = useState(1);
-  const [readerTheme, setReaderTheme] = useState<ReaderTheme>('paper');
+  const initialPrefs = loadReaderPreferences();
+  const [zoom, setZoom] = useState(initialPrefs.pdfZoom);
+  const [readerTheme, setReaderTheme] = useState<ReaderTheme>(initialPrefs.theme);
+  const { saveError, saveProgress, retrySave } = useProgressSave('paper', paperId);
+
+  useEffect(() => {
+    saveReaderPreferences({ ...loadReaderPreferences(), theme: readerTheme, pdfZoom: zoom });
+  }, [readerTheme, zoom]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [bookmarkNote, setBookmarkNote] = useState('');
@@ -166,7 +174,7 @@ export default function PaperRead() {
 
     setPage(clampedPage);
     setProgress((previous) => nextProgressState(paperId, previous, payload));
-    await api.updateProgress('paper', paperId, payload);
+    await saveProgress(payload);
   }
 
   function handleReaderKeyDown(event: ReaderKeyboardEvent) {
@@ -301,7 +309,8 @@ export default function PaperRead() {
   const settingsPanelContent = (
     <div className="reader-panel-stack">
       <section className="reader-panel-section">
-        <h3 className="reader-section-title">主题</h3>
+          <p className="reader-panel-copy">这些设置保存在本机，不会随账号同步。</p>
+          <h3 className="reader-section-title">主题</h3>
         <ThemeButtons value={readerTheme} onChange={setReaderTheme} />
       </section>
       <section className="reader-panel-section">
@@ -333,7 +342,7 @@ export default function PaperRead() {
     <div className="reader-panel-stack">
       <section className="reader-panel-section">
         <label className="reader-note-field">
-          <span>当前位置笔记</span>
+          <span>当前位置书签备注</span>
           <textarea
             value={bookmarkNote}
             onChange={(event) => setBookmarkNote(event.target.value)}
@@ -347,15 +356,15 @@ export default function PaperRead() {
             onClick={() => void handleCreateBookmark(bookmarkNote.trim())}
             disabled={!bookmarkNote.trim() || bookmarksSaving}
           >
-            {bookmarksSaving ? '保存中…' : '保存笔记'}
+            {bookmarksSaving ? '保存中…' : '保存书签备注'}
           </button>
         </div>
       </section>
       <section className="reader-panel-section">
         {bookmarksLoading ? (
-          <p className="reader-panel-copy">正在读取笔记…</p>
+          <p className="reader-panel-copy">正在读取书签备注…</p>
         ) : notedBookmarks.length === 0 ? (
-          <p className="reader-panel-empty">还没有笔记。</p>
+          <p className="reader-panel-empty">还没有书签备注。</p>
         ) : (
           <div className="reader-bookmark-list">
             {notedBookmarks.map((bookmark) => (
@@ -465,7 +474,7 @@ export default function PaperRead() {
   );
 
   const rightPanels = [
-    { id: 'notes', label: '笔记', content: notesPanelContent },
+    { id: 'bookmark-notes', label: '书签备注', content: notesPanelContent },
     { id: 'bookmarks', label: '书签', content: bookmarksPanelContent },
     { id: 'settings', label: '设置', content: settingsPanelContent },
   ];
@@ -493,6 +502,12 @@ export default function PaperRead() {
         onNext: () => persistPage(page + 1),
       }}
       readerLoadingCopy={loading ? '正在准备论文…' : undefined}
+      readerStatus={saveError ? (
+        <span>
+          进度保存失败
+          <button type="button" className="button button-secondary button-compact" onClick={retrySave}>重试</button>
+        </span>
+      ) : null}
       readerContent={(
         <PdfReaderSurface
           title={paper.title}

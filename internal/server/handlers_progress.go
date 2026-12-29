@@ -182,7 +182,7 @@ func (s *Server) handleBatchGetProgress(w http.ResponseWriter, r *http.Request) 
 	}
 
 	query := fmt.Sprintf(
-		"SELECT content_id, progress, position, is_finished FROM reading_progress WHERE user_id = ? AND content_type = ? AND content_id IN (%s)",
+		"SELECT content_id, progress, position, is_finished, started_at, finished_at, updated_at FROM reading_progress WHERE user_id = ? AND content_type = ? AND content_id IN (%s)",
 		strings.Join(placeholders, ","),
 	)
 
@@ -196,7 +196,7 @@ func (s *Server) handleBatchGetProgress(w http.ResponseWriter, r *http.Request) 
 	result := map[string]model.ReadingProgress{}
 	for rows.Next() {
 		var p model.ReadingProgress
-		rows.Scan(&p.ContentID, &p.Progress, &p.Position, &p.IsFinished)
+		rows.Scan(&p.ContentID, &p.Progress, &p.Position, &p.IsFinished, &p.StartedAt, &p.FinishedAt, &p.UpdatedAt)
 		p.ContentType = contentType
 		result[p.ContentID] = p
 	}
@@ -241,12 +241,16 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		results = []search.SearchResult{}
 	}
 
+	claims := auth.UserFromContext(r.Context())
+	summaries := s.enrichSearchResults(claims.UserID, claims.Role == "admin", results)
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"query":   q,
-		"results": results,
-		"total":   total,
-		"page":    page,
-		"limit":   limit,
+		"query":     q,
+		"results":   summaries,
+		"total":     total,
+		"page":      page,
+		"limit":     limit,
+		"summaries": true,
 	})
 }
 

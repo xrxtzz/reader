@@ -321,6 +321,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	s.resolveLibraryMetadataPreferences(&lib)
 	writeJSON(w, http.StatusCreated, lib)
 }
 

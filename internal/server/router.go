@@ -124,6 +124,8 @@ func (s *Server) setupRoutes() {
 			r.Get("/papers/{id}/citations", s.handlePaperCitations)
 
 			// Progress & Bookmarks
+			r.Get("/progress/continue", s.handleContinueReading)
+			r.Get("/dashboard", s.handleDashboard)
 			r.Get("/progress/{contentType}/{contentId}", s.handleGetProgress)
 			r.Put("/progress/{contentType}/{contentId}", s.handleUpdateProgress)
 			r.Get("/progress/batch/{contentType}", s.handleBatchGetProgress)
