@@ -4,7 +4,8 @@ export interface LibraryPathConflictMatch {
   id: string;
   name: string;
   type: Library['type'];
-  path: string;
+  path?: string;
+  sources?: Library['sources'];
 }
 
 export function normalizeLibraryPath(value: string): string {
@@ -54,8 +55,14 @@ export function findLibraryPathConflict(
       continue;
     }
 
-    if (pathsOverlap(normalizedPath, library.path)) {
-      return library;
+    const paths = [
+      library.path ?? '',
+      ...(library.sources?.map((source) => source.path) || []),
+    ];
+    for (const candidatePath of paths) {
+      if (pathsOverlap(normalizedPath, candidatePath)) {
+        return { ...library, path: candidatePath };
+      }
     }
   }
 
@@ -63,7 +70,7 @@ export function findLibraryPathConflict(
 }
 
 export function describeLibraryPathConflict(path: string, conflict: LibraryPathConflictMatch): string {
-  return `所选路径 ${normalizeLibraryPath(path)} 与已有馆藏「${conflict.name}」（${normalizeLibraryPath(conflict.path)}）冲突。`;
+  return `所选路径 ${normalizeLibraryPath(path)} 与已有馆藏「${conflict.name}」（${normalizeLibraryPath(conflict.path ?? '')}）冲突。`;
 }
 
 export function findSourceRootForPath(path: string, roots: Array<{ path: string }>): string {

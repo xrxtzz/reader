@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,26 +21,50 @@ import (
 )
 
 type createLibraryRequest struct {
-	Name                  string             `json:"name"`
-	Type                  model.LibraryType  `json:"type"`
-	Path                  string             `json:"path"`
-	ScanMode              model.ScanMode     `json:"scan_mode"`
-	Writable              bool               `json:"writable"`
-	ImportPolicy          model.ImportPolicy `json:"import_policy"`
-	MetadataAutoFetch     *bool              `json:"metadata_auto_fetch"`
-	MetadataProviderOrder []string           `json:"metadata_provider_order"`
-	ImageProviderOrder    []string           `json:"image_provider_order"`
+	Name                  string                    `json:"name"`
+	Type                  model.LibraryType         `json:"type"`
+	Path                  string                    `json:"path"`
+	Visibility            model.LibraryVisibility   `json:"visibility"`
+	AccessUserIDs         []string                  `json:"access_user_ids"`
+	ScanMode              model.ScanMode            `json:"scan_mode"`
+	Writable              bool                      `json:"writable"`
+	ImportPolicy          model.ImportPolicy        `json:"import_policy"`
+	MetadataAutoFetch     *bool                     `json:"metadata_auto_fetch"`
+	MetadataProviderOrder []string                  `json:"metadata_provider_order"`
+	ImageProviderOrder    []string                  `json:"image_provider_order"`
+	MetadataApplyPolicy   model.MetadataApplyPolicy `json:"metadata_apply_policy"`
 }
 
 type updateLibraryRequest struct {
-	Name                  *string             `json:"name"`
-	Path                  *string             `json:"path"`
-	ScanMode              *model.ScanMode     `json:"scan_mode"`
-	Writable              *bool               `json:"writable"`
-	ImportPolicy          *model.ImportPolicy `json:"import_policy"`
-	MetadataAutoFetch     *bool               `json:"metadata_auto_fetch"`
-	MetadataProviderOrder []string            `json:"metadata_provider_order"`
-	ImageProviderOrder    []string            `json:"image_provider_order"`
+	Name                  *string                    `json:"name"`
+	Type                  *model.LibraryType         `json:"type"`
+	Path                  *string                    `json:"path"`
+	Visibility            *model.LibraryVisibility   `json:"visibility"`
+	AccessUserIDs         *[]string                  `json:"access_user_ids"`
+	ScanMode              *model.ScanMode            `json:"scan_mode"`
+	Writable              *bool                      `json:"writable"`
+	ImportPolicy          *model.ImportPolicy        `json:"import_policy"`
+	MetadataAutoFetch     *bool                      `json:"metadata_auto_fetch"`
+	MetadataProviderOrder []string                   `json:"metadata_provider_order"`
+	ImageProviderOrder    []string                   `json:"image_provider_order"`
+	MetadataApplyPolicy   *model.MetadataApplyPolicy `json:"metadata_apply_policy"`
+}
+
+type libraryAccessResponse struct {
+	Visibility    model.LibraryVisibility `json:"visibility"`
+	AccessUserIDs []string                `json:"access_user_ids"`
+}
+
+type updateLibraryAccessRequest struct {
+	Visibility    model.LibraryVisibility `json:"visibility"`
+	AccessUserIDs []string                `json:"access_user_ids"`
+}
+
+type librarySourceRequest struct {
+	Path         *string             `json:"path"`
+	Writable     *bool               `json:"writable"`
+	ImportPolicy *model.ImportPolicy `json:"import_policy"`
+	WatchEnabled *bool               `json:"watch_enabled"`
 }
 
 type importLibraryRequest struct {
@@ -112,8 +137,8 @@ func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 		rows, err = s.queryLibraries(
 			`SELECT `+model.LibrarySelectColumns+`
 			 FROM libraries l
-			 JOIN library_access la ON la.library_id = l.id
-			 WHERE la.user_id = ?
+			 WHERE COALESCE(l.visibility, 'public') = 'public'
+			    OR EXISTS (SELECT 1 FROM library_access la WHERE la.library_id = l.id AND la.user_id = ?)
 			 ORDER BY l.created_at DESC`,
 			claims.UserID,
 		)
@@ -125,6 +150,13 @@ func (s *Server) handleListLibraries(w http.ResponseWriter, r *http.Request) {
 	}
 	if rows == nil {
 		rows = []model.Library{}
+	}
+	if claims.Role == "admin" {
+		s.attachLibraryAccess(rows)
+	} else {
+		for i := range rows {
+			redactLibraryStorage(&rows[i])
+		}
 	}
 	writeJSON(w, http.StatusOK, rows)
 }
@@ -215,8 +247,15 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"name, type, and path are required"})
 		return
 	}
-	if req.Type != model.LibraryTypeBook && req.Type != model.LibraryTypeManga && req.Type != model.LibraryTypePaper {
+	if !model.ValidLibraryType(req.Type) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"type must be book, manga, or paper"})
+		return
+	}
+	if req.Visibility == "" {
+		req.Visibility = model.LibraryVisibilityPublic
+	}
+	if !model.ValidLibraryVisibility(req.Visibility) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"visibility must be public or private"})
 		return
 	}
 	if req.ScanMode == "" {
@@ -234,8 +273,20 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid import_policy"})
 		return
 	}
+	if req.MetadataApplyPolicy == "" {
+		req.MetadataApplyPolicy = model.MetadataApplyOverwriteUnlocked
+	}
+	if !model.ValidMetadataApplyPolicy(req.MetadataApplyPolicy) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid metadata_apply_policy"})
+		return
+	}
 	if req.ImportPolicy != model.ImportReference && !req.Writable {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"non-reference import_policy requires writable path"})
+		return
+	}
+	accessUserIDs, err := s.validateLibraryAccessUserIDs(req.AccessUserIDs)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
 		return
 	}
 
@@ -244,7 +295,7 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
 		return
 	}
-	if conflict, err := s.findLibraryPathConflict(validatedPath, ""); err != nil {
+	if conflict, err := s.findLibrarySourcePathConflict(validatedPath, ""); err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate library path"})
 		return
 	} else if conflict != nil {
@@ -261,15 +312,17 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	lib := model.Library{
-		ID:                uuid.New().String(),
-		Name:              req.Name,
-		Type:              req.Type,
-		Path:              validatedPath,
-		ScanMode:          string(req.ScanMode),
-		Writable:          req.Writable,
-		ImportPolicy:      req.ImportPolicy,
-		MetadataAutoFetch: s.metadataAutoFetchDefault,
-		CreatedAt:         db.NowTime(),
+		ID:                  uuid.New().String(),
+		Name:                req.Name,
+		Type:                req.Type,
+		Path:                validatedPath,
+		Visibility:          req.Visibility,
+		ScanMode:            string(req.ScanMode),
+		Writable:            req.Writable,
+		ImportPolicy:        req.ImportPolicy,
+		MetadataAutoFetch:   s.metadataAutoFetchDefault,
+		MetadataApplyPolicy: req.MetadataApplyPolicy,
+		CreatedAt:           db.NowTime(),
 	}
 	if req.MetadataAutoFetch != nil {
 		lib.MetadataAutoFetch = *req.MetadataAutoFetch
@@ -300,31 +353,35 @@ func (s *Server) handleCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	_, err = s.db.Exec(
 		`INSERT INTO libraries (
 			id, name, type, path, scan_mode, writable, import_policy,
-			metadata_auto_fetch, metadata_provider_order, image_provider_order, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			metadata_auto_fetch, metadata_provider_order, image_provider_order,
+			visibility, metadata_apply_policy, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		lib.ID, lib.Name, lib.Type, lib.Path, lib.ScanMode, lib.Writable, lib.ImportPolicy,
-		lib.MetadataAutoFetch, metadataProvidersRaw, imageProvidersRaw, db.Now(),
+		lib.MetadataAutoFetch, metadataProvidersRaw, imageProvidersRaw, lib.Visibility, lib.MetadataApplyPolicy, db.Now(),
 	)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to create library"})
 		return
 	}
-
-	userRows, err := s.db.Query("SELECT id FROM users")
-	if err == nil {
-		defer userRows.Close()
-		for userRows.Next() {
-			var userID string
-			if userRows.Scan(&userID) == nil {
-				s.db.Exec("INSERT OR IGNORE INTO library_access (user_id, library_id) VALUES (?, ?)", userID, lib.ID)
-			}
-		}
+	if err := s.createPrimaryLibrarySource(lib); err != nil {
+		_, _ = s.db.Exec("DELETE FROM libraries WHERE id = ?", lib.ID)
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to create library source"})
+		return
 	}
+	lib.Sources, _ = s.loadLibrarySources(lib.ID)
+	if err := s.replaceLibraryAccess(lib.ID, accessUserIDs); err != nil {
+		_, _ = s.db.Exec("DELETE FROM libraries WHERE id = ?", lib.ID)
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library access"})
+		return
+	}
+	lib.AccessUserIDs = accessUserIDs
+	s.notifyLibrariesChanged()
 
 	writeJSON(w, http.StatusCreated, lib)
 }
 
 func (s *Server) handleGetLibrary(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	lib, err := s.getLibraryByID(id)
@@ -332,8 +389,23 @@ func (s *Server) handleGetLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
 		return
 	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, id) {
+		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
+		return
+	}
+	if claims.Role == "admin" {
+		lib.AccessUserIDs, _ = s.loadLibraryAccessUserIDs(lib.ID)
+	} else {
+		redactLibraryStorage(&lib)
+	}
 
 	writeJSON(w, http.StatusOK, lib)
+}
+
+// redactLibraryStorage hides server filesystem locations from non-admin users.
+func redactLibraryStorage(lib *model.Library) {
+	lib.Path = ""
+	lib.Sources = nil
 }
 
 func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
@@ -359,13 +431,34 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	if req.Name != nil {
 		current.Name = *req.Name
 	}
+	typeChanged := false
+	if req.Type != nil {
+		if !model.ValidLibraryType(*req.Type) {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"type must be book, manga, or paper"})
+			return
+		}
+		if current.Type != *req.Type {
+			hasContent, err := s.libraryHasContent(current.ID)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate library content"})
+				return
+			}
+			if hasContent {
+				writeJSON(w, http.StatusConflict, errorResponse{"library type can only be changed while the library is empty"})
+				return
+			}
+			current.Type = *req.Type
+			typeChanged = true
+		}
+	}
 	if req.Path != nil {
 		validatedPath, err := storage.ValidateLibraryPath(*req.Path, s.mediaRoots)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
 			return
 		}
-		if conflict, err := s.findLibraryPathConflict(validatedPath, current.ID); err != nil {
+		primarySourceID, _ := s.primaryLibrarySourceID(current.ID)
+		if conflict, err := s.findLibrarySourcePathConflict(validatedPath, primarySourceID); err != nil {
 			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate library path"})
 			return
 		} else if conflict != nil {
@@ -402,6 +495,24 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	if req.MetadataAutoFetch != nil {
 		current.MetadataAutoFetch = *req.MetadataAutoFetch
 	}
+	if req.Visibility != nil {
+		if !model.ValidLibraryVisibility(*req.Visibility) {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"visibility must be public or private"})
+			return
+		}
+		if current.Visibility != model.LibraryVisibilityPrivate && *req.Visibility == model.LibraryVisibilityPrivate && req.AccessUserIDs == nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"access_user_ids is required when switching a library to private"})
+			return
+		}
+		current.Visibility = *req.Visibility
+	}
+	if req.MetadataApplyPolicy != nil {
+		if !model.ValidMetadataApplyPolicy(*req.MetadataApplyPolicy) {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"invalid metadata_apply_policy"})
+			return
+		}
+		current.MetadataApplyPolicy = *req.MetadataApplyPolicy
+	}
 	if req.MetadataProviderOrder != nil {
 		metadataProviders, err := s.validateProviderOrder(req.MetadataProviderOrder, s.availableMetadataProviderNames(current.Type), "metadata_provider_order")
 		if err != nil {
@@ -417,10 +528,23 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		current.ImageProviderOrder = imageProviders
+	} else if typeChanged {
+		current.ImageProviderOrder = s.availableImageProviderNames(current.Type)
+	}
+	if typeChanged && req.MetadataProviderOrder == nil {
+		current.MetadataProviderOrder = s.availableMetadataProviderNames(current.Type)
 	}
 	if current.ImportPolicy != model.ImportReference && !current.Writable {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"non-reference import_policy requires writable path"})
 		return
+	}
+	var accessUserIDs []string
+	if req.AccessUserIDs != nil {
+		accessUserIDs, err = s.validateLibraryAccessUserIDs(*req.AccessUserIDs)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+			return
+		}
 	}
 	metadataProvidersRaw, err := model.EncodeProviderOrder(current.MetadataProviderOrder)
 	if err != nil {
@@ -435,11 +559,13 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 
 	result, err := s.db.Exec(
 		`UPDATE libraries
-		 SET name = ?, path = ?, scan_mode = ?, writable = ?, import_policy = ?,
-		     metadata_auto_fetch = ?, metadata_provider_order = ?, image_provider_order = ?
+		 SET name = ?, type = ?, path = ?, scan_mode = ?, writable = ?, import_policy = ?,
+		     metadata_auto_fetch = ?, metadata_provider_order = ?, image_provider_order = ?,
+		     visibility = ?, metadata_apply_policy = ?
 		 WHERE id = ?`,
-		current.Name, current.Path, current.ScanMode, current.Writable, current.ImportPolicy,
-		current.MetadataAutoFetch, metadataProvidersRaw, imageProvidersRaw, id,
+		current.Name, current.Type, current.Path, current.ScanMode, current.Writable, current.ImportPolicy,
+		current.MetadataAutoFetch, metadataProvidersRaw, imageProvidersRaw,
+		current.Visibility, current.MetadataApplyPolicy, id,
 	)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library"})
@@ -449,6 +575,21 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
 		return
 	}
+	if err := s.upsertPrimaryLibrarySource(current); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library source"})
+		return
+	}
+	if req.AccessUserIDs != nil {
+		if err := s.replaceLibraryAccess(current.ID, accessUserIDs); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library access"})
+			return
+		}
+		current.AccessUserIDs = accessUserIDs
+	} else {
+		current.AccessUserIDs, _ = s.loadLibraryAccessUserIDs(current.ID)
+	}
+	current.Sources, _ = s.loadLibrarySources(current.ID)
+	s.notifyLibrariesChanged()
 
 	writeJSON(w, http.StatusOK, current)
 }
@@ -471,6 +612,302 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.notifyLibrariesChanged()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleGetLibraryAccess(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
+	lib, err := s.getLibraryByID(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
+		return
+	}
+	userIDs, err := s.loadLibraryAccessUserIDs(lib.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to load library access"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, libraryAccessResponse{
+		Visibility:    lib.Visibility,
+		AccessUserIDs: userIDs,
+	})
+}
+
+func (s *Server) handleUpdateLibraryAccess(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
+	lib, err := s.getLibraryByID(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
+		return
+	}
+
+	var req updateLibraryAccessRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
+		return
+	}
+	if req.Visibility == "" {
+		req.Visibility = lib.Visibility
+	}
+	if !model.ValidLibraryVisibility(req.Visibility) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"visibility must be public or private"})
+		return
+	}
+	userIDs, err := s.validateLibraryAccessUserIDs(req.AccessUserIDs)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+
+	if _, err := s.db.Exec("UPDATE libraries SET visibility = ? WHERE id = ?", req.Visibility, lib.ID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library visibility"})
+		return
+	}
+	if err := s.replaceLibraryAccess(lib.ID, userIDs); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library access"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, libraryAccessResponse{
+		Visibility:    req.Visibility,
+		AccessUserIDs: userIDs,
+	})
+}
+
+func (s *Server) handleListLibraryIngestionSources(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
+	libraryID := chi.URLParam(r, "id")
+	if _, err := s.getLibraryByID(libraryID); err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
+		return
+	}
+
+	sources, err := s.loadLibrarySources(libraryID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to list library sources"})
+		return
+	}
+	writeJSON(w, http.StatusOK, sources)
+}
+
+func (s *Server) handleCreateLibraryIngestionSource(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
+	lib, err := s.getLibraryByID(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library not found"})
+		return
+	}
+
+	var req librarySourceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
+		return
+	}
+	if req.Path == nil || strings.TrimSpace(*req.Path) == "" {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"path is required"})
+		return
+	}
+
+	validatedPath, err := storage.ValidateLibraryPath(*req.Path, s.mediaRoots)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+		return
+	}
+	if conflict, err := s.findLibrarySourcePathConflict(validatedPath, ""); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate library source path"})
+		return
+	} else if conflict != nil {
+		writeJSON(w, http.StatusConflict, libraryPathConflictResponse{
+			Error: "path conflicts with an existing library source",
+			Conflict: libraryPathConflictUI{
+				ID:   conflict.ID,
+				Name: conflict.Name,
+				Type: conflict.Type,
+				Path: conflict.Path,
+			},
+		})
+		return
+	}
+
+	writable := lib.Writable
+	if req.Writable != nil {
+		writable = *req.Writable
+	}
+	importPolicy := lib.ImportPolicy
+	if req.ImportPolicy != nil {
+		importPolicy = *req.ImportPolicy
+	}
+	if !model.ValidImportPolicy(importPolicy) {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid import_policy"})
+		return
+	}
+	if importPolicy != model.ImportReference && !writable {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"non-reference import_policy requires writable path"})
+		return
+	}
+	watchEnabled := true
+	if req.WatchEnabled != nil {
+		watchEnabled = *req.WatchEnabled
+	}
+
+	source := model.LibrarySource{
+		ID:           uuid.New().String(),
+		LibraryID:    lib.ID,
+		Path:         validatedPath,
+		Mode:         "watch_folder",
+		Writable:     writable,
+		ImportPolicy: importPolicy,
+		WatchEnabled: watchEnabled,
+		IsPrimary:    false,
+		CreatedAt:    db.NowTime(),
+		UpdatedAt:    db.NowTime(),
+	}
+	if err := s.insertLibrarySource(source); err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to create library source"})
+		return
+	}
+	s.notifyLibrariesChanged()
+	writeJSON(w, http.StatusCreated, source)
+}
+
+func (s *Server) handleUpdateLibraryIngestionSource(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
+	libraryID := chi.URLParam(r, "id")
+	sourceID := chi.URLParam(r, "sourceId")
+	source, err := s.getLibrarySourceByID(libraryID, sourceID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library source not found"})
+		return
+	}
+
+	var req librarySourceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid request body"})
+		return
+	}
+	if req.Path != nil {
+		validatedPath, err := storage.ValidateLibraryPath(*req.Path, s.mediaRoots)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{err.Error()})
+			return
+		}
+		if conflict, err := s.findLibrarySourcePathConflict(validatedPath, source.ID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to validate library source path"})
+			return
+		} else if conflict != nil {
+			writeJSON(w, http.StatusConflict, libraryPathConflictResponse{
+				Error: "path conflicts with an existing library source",
+				Conflict: libraryPathConflictUI{
+					ID:   conflict.ID,
+					Name: conflict.Name,
+					Type: conflict.Type,
+					Path: conflict.Path,
+				},
+			})
+			return
+		}
+		source.Path = validatedPath
+	}
+	if req.Writable != nil {
+		source.Writable = *req.Writable
+	}
+	if req.ImportPolicy != nil {
+		if !model.ValidImportPolicy(*req.ImportPolicy) {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"invalid import_policy"})
+			return
+		}
+		source.ImportPolicy = *req.ImportPolicy
+	}
+	if source.ImportPolicy != model.ImportReference && !source.Writable {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"non-reference import_policy requires writable path"})
+		return
+	}
+	if req.WatchEnabled != nil {
+		source.WatchEnabled = *req.WatchEnabled
+	}
+
+	_, err = s.db.Exec(
+		`UPDATE library_sources
+		 SET path = ?, writable = ?, import_policy = ?, watch_enabled = ?, updated_at = ?
+		 WHERE id = ? AND library_id = ?`,
+		source.Path, source.Writable, source.ImportPolicy, source.WatchEnabled, db.Now(), source.ID, source.LibraryID,
+	)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update library source"})
+		return
+	}
+	s.notifyLibrariesChanged()
+	if source.IsPrimary {
+		_, err = s.db.Exec(
+			"UPDATE libraries SET path = ?, writable = ?, import_policy = ? WHERE id = ?",
+			source.Path, source.Writable, source.ImportPolicy, source.LibraryID,
+		)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to update primary library source"})
+			return
+		}
+	}
+
+	updated, err := s.getLibrarySourceByID(libraryID, sourceID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to reload library source"})
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteLibraryIngestionSource(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
+	libraryID := chi.URLParam(r, "id")
+	sourceID := chi.URLParam(r, "sourceId")
+	source, err := s.getLibrarySourceByID(libraryID, sourceID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"library source not found"})
+		return
+	}
+	if source.IsPrimary {
+		writeJSON(w, http.StatusBadRequest, errorResponse{"primary library source cannot be deleted"})
+		return
+	}
+
+	_, err = s.db.Exec("DELETE FROM library_sources WHERE id = ? AND library_id = ?", sourceID, libraryID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errorResponse{"failed to delete library source"})
+		return
+	}
+	s.notifyLibrariesChanged()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -658,7 +1095,120 @@ func (s *Server) getLibraryByID(id string) (model.Library, error) {
 		return model.Library{}, err
 	}
 	s.resolveLibraryMetadataPreferences(&lib)
+	lib.Sources, _ = s.loadLibrarySources(lib.ID)
 	return lib, nil
+}
+
+func (s *Server) attachLibraryAccess(libraries []model.Library) {
+	for i := range libraries {
+		libraries[i].AccessUserIDs, _ = s.loadLibraryAccessUserIDs(libraries[i].ID)
+	}
+}
+
+func (s *Server) loadLibraryAccessUserIDs(libraryID string) ([]string, error) {
+	rows, err := s.db.Query(
+		`SELECT user_id
+		 FROM library_access
+		 WHERE library_id = ?
+		 ORDER BY user_id ASC`,
+		libraryID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	userIDs := []string{}
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		userIDs = append(userIDs, userID)
+	}
+	return userIDs, rows.Err()
+}
+
+func (s *Server) validateLibraryAccessUserIDs(userIDs []string) ([]string, error) {
+	if len(userIDs) == 0 {
+		return []string{}, nil
+	}
+
+	seen := make(map[string]struct{}, len(userIDs))
+	validated := make([]string, 0, len(userIDs))
+	for _, userID := range userIDs {
+		userID = strings.TrimSpace(userID)
+		if userID == "" {
+			continue
+		}
+		if _, exists := seen[userID]; exists {
+			continue
+		}
+		seen[userID] = struct{}{}
+
+		var exists int
+		if err := s.db.QueryRow("SELECT COUNT(*) FROM users WHERE id = ?", userID).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if exists == 0 {
+			return nil, fmt.Errorf("unknown access user_id %q", userID)
+		}
+		validated = append(validated, userID)
+	}
+	return validated, nil
+}
+
+func (s *Server) replaceLibraryAccess(libraryID string, userIDs []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec("DELETE FROM library_access WHERE library_id = ?", libraryID); err != nil {
+		return err
+	}
+	for _, userID := range userIDs {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO library_access (user_id, library_id) VALUES (?, ?)", userID, libraryID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Server) userCanAccessLibrary(userID, libraryID string) bool {
+	var count int
+	err := s.db.QueryRow(
+		`SELECT COUNT(*)
+		 FROM libraries l
+		 WHERE l.id = ?
+		   AND (
+		     COALESCE(l.visibility, 'public') = 'public'
+		     OR EXISTS (SELECT 1 FROM library_access la WHERE la.library_id = l.id AND la.user_id = ?)
+		   )`,
+		libraryID,
+		userID,
+	).Scan(&count)
+	return err == nil && count > 0
+}
+
+func (s *Server) libraryHasContent(libraryID string) (bool, error) {
+	var count int
+	err := s.db.QueryRow(
+		`SELECT
+		   (SELECT COUNT(*) FROM books WHERE library_id = ?)
+		 + (SELECT COUNT(*) FROM manga_series WHERE library_id = ?)
+		 + (SELECT COUNT(*) FROM papers WHERE library_id = ?)`,
+		libraryID,
+		libraryID,
+		libraryID,
+	).Scan(&count)
+	return count > 0, err
+}
+
+func libraryAccessCondition(libraryIDExpression string) string {
+	return "(" + libraryIDExpression + " IN (SELECT id FROM libraries WHERE COALESCE(visibility, 'public') = 'public')" +
+		" OR " + libraryIDExpression + " IN (SELECT library_id FROM library_access WHERE user_id = ?))"
 }
 
 func (s *Server) queryLibraries(query string, args ...any) ([]model.Library, error) {
@@ -675,19 +1225,154 @@ func (s *Server) queryLibraries(query string, args ...any) ([]model.Library, err
 			return nil, err
 		}
 		s.resolveLibraryMetadataPreferences(&lib)
+		lib.Sources, _ = s.loadLibrarySources(lib.ID)
 		rows = append(rows, lib)
 	}
 
 	return rows, sqlRows.Err()
 }
 
-func (s *Server) findLibraryPathConflict(path string, excludeLibraryID string) (*libraryPathConflict, error) {
-	query := "SELECT id, name, type, path FROM libraries"
-	args := make([]any, 0, 1)
-	if excludeLibraryID != "" {
-		query += " WHERE id != ?"
-		args = append(args, excludeLibraryID)
+func (s *Server) loadLibrarySources(libraryID string) ([]model.LibrarySource, error) {
+	rows, err := s.db.Query(
+		`SELECT id, library_id, path, mode, writable, import_policy, watch_enabled, is_primary, created_at, updated_at
+		 FROM library_sources
+		 WHERE library_id = ?
+		 ORDER BY is_primary DESC, created_at ASC`,
+		libraryID,
+	)
+	if err != nil {
+		return nil, err
 	}
+	defer rows.Close()
+
+	var sources []model.LibrarySource
+	for rows.Next() {
+		var source model.LibrarySource
+		if err := rows.Scan(
+			&source.ID,
+			&source.LibraryID,
+			&source.Path,
+			&source.Mode,
+			&source.Writable,
+			&source.ImportPolicy,
+			&source.WatchEnabled,
+			&source.IsPrimary,
+			&source.CreatedAt,
+			&source.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+	}
+	return sources, rows.Err()
+}
+
+func (s *Server) getLibrarySourceByID(libraryID, sourceID string) (model.LibrarySource, error) {
+	row := s.db.QueryRow(
+		`SELECT id, library_id, path, mode, writable, import_policy, watch_enabled, is_primary, created_at, updated_at
+		 FROM library_sources
+		 WHERE library_id = ? AND id = ?`,
+		libraryID,
+		sourceID,
+	)
+	var source model.LibrarySource
+	err := row.Scan(
+		&source.ID,
+		&source.LibraryID,
+		&source.Path,
+		&source.Mode,
+		&source.Writable,
+		&source.ImportPolicy,
+		&source.WatchEnabled,
+		&source.IsPrimary,
+		&source.CreatedAt,
+		&source.UpdatedAt,
+	)
+	return source, err
+}
+
+func (s *Server) createPrimaryLibrarySource(lib model.Library) error {
+	return s.insertLibrarySource(model.LibrarySource{
+		ID:           uuid.New().String(),
+		LibraryID:    lib.ID,
+		Path:         lib.Path,
+		Mode:         "watch_folder",
+		Writable:     lib.Writable,
+		ImportPolicy: lib.ImportPolicy,
+		WatchEnabled: true,
+		IsPrimary:    true,
+		CreatedAt:    db.NowTime(),
+		UpdatedAt:    db.NowTime(),
+	})
+}
+
+func (s *Server) insertLibrarySource(source model.LibrarySource) error {
+	_, err := s.db.Exec(
+		`INSERT INTO library_sources (
+			id, library_id, path, mode, writable, import_policy, watch_enabled, is_primary, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		source.ID,
+		source.LibraryID,
+		source.Path,
+		source.Mode,
+		source.Writable,
+		source.ImportPolicy,
+		source.WatchEnabled,
+		source.IsPrimary,
+		db.Now(),
+		db.Now(),
+	)
+	return err
+}
+
+func (s *Server) upsertPrimaryLibrarySource(lib model.Library) error {
+	sourceID, err := s.primaryLibrarySourceID(lib.ID)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if sourceID == "" {
+		return s.createPrimaryLibrarySource(lib)
+	}
+	_, err = s.db.Exec(
+		`UPDATE library_sources
+		 SET path = ?, writable = ?, import_policy = ?, updated_at = ?
+		 WHERE id = ?`,
+		lib.Path,
+		lib.Writable,
+		lib.ImportPolicy,
+		db.Now(),
+		sourceID,
+	)
+	return err
+}
+
+func (s *Server) primaryLibrarySourceID(libraryID string) (string, error) {
+	var id string
+	err := s.db.QueryRow(
+		`SELECT id FROM library_sources
+		 WHERE library_id = ? AND is_primary = 1
+		 ORDER BY created_at ASC LIMIT 1`,
+		libraryID,
+	).Scan(&id)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return id, err
+}
+
+func (s *Server) findLibrarySourcePathConflict(path string, excludeSourceID string) (*libraryPathConflict, error) {
+	query := `SELECT l.id, l.name, l.type, ls.path
+		FROM library_sources ls
+		JOIN libraries l ON l.id = ls.library_id`
+	args := make([]any, 0, 1)
+	if excludeSourceID != "" {
+		query += " WHERE ls.id != ?"
+		args = append(args, excludeSourceID)
+	}
+	query += ` UNION ALL
+		SELECT l.id, l.name, l.type, l.path
+		FROM libraries l
+		WHERE NOT EXISTS (SELECT 1 FROM library_sources ls WHERE ls.library_id = l.id)`
 
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
@@ -712,10 +1397,20 @@ func (s *Server) findLibraryPathConflict(path string, excludeLibraryID string) (
 }
 
 func (s *Server) findLibraryContainingPath(path string, excludeLibraryID string) (*libraryPathConflict, error) {
-	query := "SELECT id, name, type, path FROM libraries"
+	query := `SELECT l.id, l.name, l.type, ls.path
+		FROM library_sources ls
+		JOIN libraries l ON l.id = ls.library_id`
 	args := make([]any, 0, 1)
 	if excludeLibraryID != "" {
-		query += " WHERE id != ?"
+		query += " WHERE l.id != ?"
+		args = append(args, excludeLibraryID)
+	}
+	query += ` UNION ALL
+		SELECT l.id, l.name, l.type, l.path
+		FROM libraries l
+		WHERE NOT EXISTS (SELECT 1 FROM library_sources ls WHERE ls.library_id = l.id)`
+	if excludeLibraryID != "" {
+		query += " AND l.id != ?"
 		args = append(args, excludeLibraryID)
 	}
 

@@ -21,9 +21,9 @@ function isFormDataBody(body: BodyInit | null | undefined): body is FormData {
   return typeof FormData !== 'undefined' && body instanceof FormData;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(path: string, options?: RequestInit, anonymous = false): Promise<T> {
   const headers = new Headers(options?.headers);
-  const token = accessToken();
+  const token = anonymous ? null : accessToken();
 
   if (options?.body && !isFormDataBody(options.body) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -34,7 +34,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
   const response = await fetch(`${BASE}${path}`, { ...options, headers });
 
-  if (response.status === 401) {
+  if (response.status === 401 && !anonymous) {
     const refreshed = await tryRefresh();
     if (refreshed) {
       const retryHeaders = new Headers(options?.headers);
@@ -125,6 +125,8 @@ export function clearTokens() {
 export type LibraryType = 'book' | 'manga' | 'paper';
 export type ImportPolicy = 'reference' | 'copy' | 'move' | 'hardlink';
 export type ScanMode = 'auto' | 'manual';
+export type LibraryVisibility = 'public' | 'private';
+export type MetadataApplyPolicy = 'overwrite_unlocked' | 'fill_missing';
 export type UserRole = 'admin' | 'user';
 export type JobType = 'scan' | 'upload' | 'manual_import' | 'metadata_refresh' | 'thumbnail' | 'text_extract';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed';
@@ -138,14 +140,23 @@ export interface Library {
   id: string;
   name: string;
   type: LibraryType;
-  path: string;
+  path?: string;
+  sources?: LibraryIngestionSource[];
+  visibility: LibraryVisibility;
+  access_user_ids?: string[];
   scan_mode: ScanMode;
   writable: boolean;
   import_policy: ImportPolicy;
   metadata_auto_fetch: boolean;
   metadata_provider_order: string[];
   image_provider_order: string[];
+  metadata_apply_policy: MetadataApplyPolicy;
   created_at: string;
+}
+
+export interface LibraryAccess {
+  visibility: LibraryVisibility;
+  access_user_ids: string[];
 }
 
 export interface MetadataProviderOption {
@@ -183,6 +194,19 @@ export interface LibrarySource {
   accessible: boolean;
   status: LibrarySourceStatus;
   error?: string;
+}
+
+export interface LibraryIngestionSource {
+  id: string;
+  library_id: string;
+  path: string;
+  mode: 'watch_folder' | 'managed_folder';
+  writable: boolean;
+  import_policy: ImportPolicy;
+  watch_enabled: boolean;
+  is_primary: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface LibraryDirectoryListing {
@@ -385,14 +409,34 @@ export const api = {
     request<{ access_token: string; refresh_token: string; expires_in: number }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
-    }),
+    }, true),
 
   getMe: () => request<User>('/auth/me'),
   getUsers: () => request<User[]>('/users'),
 
   getLibraries: () => request<Library[]>('/libraries'),
   getLibrary: (id: string) => request<Library>(`/libraries/${id}`),
+  getLibraryAccess: (id: string) => request<LibraryAccess>(`/libraries/${id}/access`),
+  updateLibraryAccess: (id: string, data: LibraryAccess) =>
+    request<LibraryAccess>(`/libraries/${id}/access`, { method: 'PUT', body: JSON.stringify(data) }),
   getLibrarySources: () => request<LibrarySource[]>('/libraries/sources'),
+  getLibraryIngestionSources: (id: string) => request<LibraryIngestionSource[]>(`/libraries/${id}/sources`),
+  createLibraryIngestionSource: (id: string, data: {
+    path: string;
+    writable?: boolean;
+    import_policy?: ImportPolicy;
+    watch_enabled?: boolean;
+  }) =>
+    request<LibraryIngestionSource>(`/libraries/${id}/sources`, { method: 'POST', body: JSON.stringify(data) }),
+  updateLibraryIngestionSource: (libraryId: string, sourceId: string, data: {
+    path?: string;
+    writable?: boolean;
+    import_policy?: ImportPolicy;
+    watch_enabled?: boolean;
+  }) =>
+    request<LibraryIngestionSource>(`/libraries/${libraryId}/sources/${sourceId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteLibraryIngestionSource: (libraryId: string, sourceId: string) =>
+    request<void>(`/libraries/${libraryId}/sources/${sourceId}`, { method: 'DELETE' }),
   getMetadataProviders: () => request<MetadataProviderCatalog>('/metadata/providers'),
   getLibraryDirectories: (path: string) =>
     request<LibraryDirectoryListing>(`/libraries/directories?path=${encodeURIComponent(path)}`),
@@ -400,23 +444,30 @@ export const api = {
     name: string;
     type: LibraryType;
     path: string;
+    visibility?: LibraryVisibility;
+    access_user_ids?: string[];
     scan_mode?: ScanMode;
     writable?: boolean;
     import_policy?: ImportPolicy;
     metadata_auto_fetch?: boolean;
     metadata_provider_order?: string[];
     image_provider_order?: string[];
+    metadata_apply_policy?: MetadataApplyPolicy;
   }) =>
     request<Library>('/libraries', { method: 'POST', body: JSON.stringify(data) }),
   updateLibrary: (id: string, data: {
     name?: string;
+    type?: LibraryType;
     path?: string;
+    visibility?: LibraryVisibility;
+    access_user_ids?: string[];
     scan_mode?: ScanMode;
     writable?: boolean;
     import_policy?: ImportPolicy;
     metadata_auto_fetch?: boolean;
     metadata_provider_order?: string[];
     image_provider_order?: string[];
+    metadata_apply_policy?: MetadataApplyPolicy;
   }) =>
     request<Library>(`/libraries/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteLibrary: (id: string) => request<void>(`/libraries/${id}`, { method: 'DELETE' }),

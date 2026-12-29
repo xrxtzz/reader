@@ -55,6 +55,13 @@ func PrepareManualImport(lib model.Library, sourcePath string, allowedRoots []st
 		IsDirectory:     info.IsDir(),
 	}
 
+	for _, root := range librarySourceRoots(lib) {
+		if storage.IsWithinRoot(cleanSource, root) {
+			plan.Noop = true
+			return plan, nil
+		}
+	}
+
 	if storage.IsWithinRoot(cleanSource, lib.Path) {
 		plan.Noop = true
 		return plan, nil
@@ -80,6 +87,29 @@ func PrepareManualImport(lib model.Library, sourcePath string, allowedRoots []st
 
 	plan.DestinationPath = destination
 	return plan, nil
+}
+
+func librarySourceRoots(lib model.Library) []string {
+	roots := make([]string, 0, len(lib.Sources)+1)
+	seen := make(map[string]struct{})
+	for _, source := range lib.Sources {
+		path := filepath.Clean(source.Path)
+		if path == "." || path == "" {
+			continue
+		}
+		if _, ok := seen[path]; ok {
+			continue
+		}
+		seen[path] = struct{}{}
+		roots = append(roots, path)
+	}
+	if lib.Path != "" {
+		path := filepath.Clean(lib.Path)
+		if _, ok := seen[path]; !ok {
+			roots = append(roots, path)
+		}
+	}
+	return roots
 }
 
 func ExecuteManualImport(plan ManualImportPlan) error {

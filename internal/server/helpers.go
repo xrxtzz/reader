@@ -25,6 +25,16 @@ func (s *Server) SetScanCallback(fn func(model.Library) error) {
 	s.onScanRequest = fn
 }
 
+func (s *Server) SetLibrariesChangedCallback(fn func()) {
+	s.onLibrariesChanged = fn
+}
+
+func (s *Server) notifyLibrariesChanged() {
+	if s.onLibrariesChanged != nil {
+		s.onLibrariesChanged()
+	}
+}
+
 func (s *Server) SetAllowedMediaRoots(roots []string) {
 	s.mediaRoots = storage.NormalizeRoots(roots)
 }

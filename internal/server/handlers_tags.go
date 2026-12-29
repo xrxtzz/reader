@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/xrxtzz/reader/internal/auth"
 )
 
 type tagResponse struct {
@@ -54,6 +55,11 @@ func (s *Server) handleCreateTag(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteTag(w http.ResponseWriter, r *http.Request) {
+	if auth.UserFromContext(r.Context()).Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
 	id := chi.URLParam(r, "id")
 	result, err := s.db.Exec("DELETE FROM tags WHERE id = ?", id)
 	if err != nil {
@@ -81,6 +87,9 @@ func (s *Server) handleTagContent(w http.ResponseWriter, r *http.Request) {
 		table, fkCol = "paper_tags", "paper_id"
 	default:
 		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid content type"})
+		return
+	}
+	if !s.requireContentAccess(w, r, contentType, contentID) {
 		return
 	}
 
@@ -121,6 +130,9 @@ func (s *Server) handleUntagContent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid content type"})
 		return
 	}
+	if !s.requireContentAccess(w, r, contentType, contentID) {
+		return
+	}
 
 	s.db.Exec("DELETE FROM "+table+" WHERE "+fkCol+" = ? AND tag_id = ?", contentID, tagID)
 	w.WriteHeader(http.StatusNoContent)
@@ -140,6 +152,9 @@ func (s *Server) handleGetContentTags(w http.ResponseWriter, r *http.Request) {
 		table, fkCol = "paper_tags", "paper_id"
 	default:
 		writeJSON(w, http.StatusBadRequest, errorResponse{"invalid content type"})
+		return
+	}
+	if !s.requireContentAccess(w, r, contentType, contentID) {
 		return
 	}
 

@@ -51,7 +51,7 @@ func (s *Server) handleListPapers(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "%"+search+"%")
 	}
 	if claims.Role != "admin" {
-		conditions = append(conditions, "library_id IN (SELECT library_id FROM library_access WHERE user_id = ?)")
+		conditions = append(conditions, libraryAccessCondition("library_id"))
 		args = append(args, claims.UserID)
 	}
 	if len(conditions) > 0 {
@@ -94,6 +94,7 @@ func (s *Server) handleListPapers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetPaper(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	var p model.Paper
@@ -108,6 +109,10 @@ func (s *Server) handleGetPaper(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, errorResponse{"paper not found"})
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, p.LibraryID) {
+		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
 		return
 	}
 	if coverPath.Valid {
@@ -132,7 +137,18 @@ func (s *Server) handleGetPaper(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdatePaper(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
 	id := chi.URLParam(r, "id")
+	var libraryID string
+	if err := s.db.QueryRow("SELECT library_id FROM papers WHERE id = ?", id).Scan(&libraryID); err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"paper not found"})
+		return
+	}
 
 	var req struct {
 		Title          *string `json:"title"`
@@ -203,16 +219,23 @@ func (s *Server) handleUpdatePaper(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.reindexPaper(id)
 	s.handleGetPaper(w, r)
 }
 
 func (s *Server) handlePaperCover(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	var coverPath sql.NullString
-	err := s.db.QueryRow("SELECT cover_path FROM papers WHERE id = ?", id).Scan(&coverPath)
+	var libraryID string
+	err := s.db.QueryRow("SELECT cover_path, library_id FROM papers WHERE id = ?", id).Scan(&coverPath, &libraryID)
 	if err != nil || !coverPath.Valid {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -220,12 +243,17 @@ func (s *Server) handlePaperCover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePaperFile(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
-	var filePath, title string
-	err := s.db.QueryRow("SELECT file_path, title FROM papers WHERE id = ?", id).Scan(&filePath, &title)
+	var filePath, title, libraryID string
+	err := s.db.QueryRow("SELECT file_path, title, library_id FROM papers WHERE id = ?", id).Scan(&filePath, &title, &libraryID)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -243,12 +271,17 @@ func (s *Server) handlePaperFile(w http.ResponseWriter, r *http.Request) {
 
 // handlePaperStream serves the PDF inline for in-browser reading.
 func (s *Server) handlePaperStream(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
-	var filePath string
-	err := s.db.QueryRow("SELECT file_path FROM papers WHERE id = ?", id).Scan(&filePath)
+	var filePath, libraryID string
+	err := s.db.QueryRow("SELECT file_path, library_id FROM papers WHERE id = ?", id).Scan(&filePath, &libraryID)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -266,7 +299,19 @@ func (s *Server) handlePaperStream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePaperCitations(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
+
+	var libraryID string
+	err := s.db.QueryRow("SELECT library_id FROM papers WHERE id = ?", id).Scan(&libraryID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"paper not found"})
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
+		return
+	}
 
 	rows, err := s.db.Query(
 		"SELECT cited_paper_doi, cited_paper_title FROM paper_citations WHERE paper_id = ?", id,

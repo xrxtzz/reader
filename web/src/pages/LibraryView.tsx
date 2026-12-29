@@ -114,7 +114,7 @@ export default function LibraryView() {
     <div className="page-stack">
       <PageHeader
         title={library?.name || '馆藏'}
-        description={library?.path || '正在载入馆藏…'}
+        description={library || !loading ? undefined : '正在载入馆藏…'}
       />
 
       <div className="editorial-layout">
@@ -219,7 +219,6 @@ export default function LibraryView() {
                 {library ? <StatusBadge tone={library.writable ? 'info' : 'neutral'}>{library.writable ? '可写' : '只读'}</StatusBadge> : null}
                 {library ? <StatusBadge tone="neutral">{importPolicyLabels[library.import_policy]}</StatusBadge> : null}
               </div>
-              {library ? <p className="muted-copy">{library.path}</p> : null}
             </div>
           </Panel>
 

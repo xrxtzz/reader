@@ -92,6 +92,64 @@ func TestCreateLibraryPersistsStorageSettings(t *testing.T) {
 	}
 }
 
+func TestCreateLibraryCreatesPrimaryIngestionSource(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name":          "Books",
+		"type":          "book",
+		"path":          libraryDir,
+		"scan_mode":     "auto",
+		"writable":      true,
+		"import_policy": "copy",
+	})
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var created struct {
+		ID      string                `json:"id"`
+		Sources []model.LibrarySource `json:"sources"`
+	}
+	decodeJSONResponse(t, resp, &created)
+	if len(created.Sources) != 1 {
+		t.Fatalf("expected 1 primary source in response, got %+v", created.Sources)
+	}
+	source := created.Sources[0]
+	if !source.IsPrimary || source.Path != libraryDir || !source.Writable || source.ImportPolicy != model.ImportCopy || !source.WatchEnabled {
+		t.Fatalf("unexpected primary source in response: %+v", source)
+	}
+
+	var persisted int
+	if err := database.QueryRow(
+		"SELECT COUNT(*) FROM library_sources WHERE library_id = ? AND path = ? AND is_primary = 1",
+		created.ID,
+		libraryDir,
+	).Scan(&persisted); err != nil {
+		t.Fatalf("query primary source: %v", err)
+	}
+	if persisted != 1 {
+		t.Fatalf("expected 1 persisted primary source, got %d", persisted)
+	}
+
+	listResp := performJSONRequest(t, srv, token, http.MethodGet, "/api/v1/libraries/"+created.ID+"/sources", nil)
+	if listResp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", listResp.Code, listResp.Body.String())
+	}
+
+	var sources []model.LibrarySource
+	decodeJSONResponse(t, listResp, &sources)
+	if len(sources) != 1 || sources[0].ID != source.ID {
+		t.Fatalf("unexpected sources list: %+v", sources)
+	}
+}
+
 func TestCreateLibraryRejectsInvalidScanMode(t *testing.T) {
 	root := t.TempDir()
 	libraryDir := filepath.Join(root, "books")
@@ -276,6 +334,100 @@ func TestUpdateLibraryRejectsConflictingLibraryPaths(t *testing.T) {
 	}
 }
 
+func TestLibraryIngestionSourceLifecycleAndConflicts(t *testing.T) {
+	root := t.TempDir()
+	primaryDir := filepath.Join(root, "books")
+	extraDir := filepath.Join(root, "books-extra")
+	updatedDir := filepath.Join(root, "books-updated")
+	nestedDir := filepath.Join(extraDir, "nested")
+	for _, dir := range []string{primaryDir, extraDir, updatedDir, nestedDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+
+	srv, _, token := newLibraryTestServer(t, []string{root}, nil)
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name": "Books",
+		"type": "book",
+		"path": primaryDir,
+	})
+
+	createResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/sources", map[string]any{
+		"path":          extraDir,
+		"writable":      true,
+		"import_policy": "copy",
+		"watch_enabled": true,
+	})
+	if createResp.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", createResp.Code, createResp.Body.String())
+	}
+
+	var extraSource model.LibrarySource
+	decodeJSONResponse(t, createResp, &extraSource)
+	if extraSource.Path != extraDir || extraSource.IsPrimary || !extraSource.Writable || extraSource.ImportPolicy != model.ImportCopy {
+		t.Fatalf("unexpected created source: %+v", extraSource)
+	}
+
+	conflictResp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/libraries/"+created.ID+"/sources", map[string]any{
+		"path": nestedDir,
+	})
+	if conflictResp.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for nested source conflict, got %d: %s", conflictResp.Code, conflictResp.Body.String())
+	}
+
+	updateResp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/libraries/"+created.ID+"/sources/"+extraSource.ID, map[string]any{
+		"path":          updatedDir,
+		"watch_enabled": false,
+	})
+	if updateResp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", updateResp.Code, updateResp.Body.String())
+	}
+	var updatedSource model.LibrarySource
+	decodeJSONResponse(t, updateResp, &updatedSource)
+	if updatedSource.Path != updatedDir || updatedSource.WatchEnabled {
+		t.Fatalf("unexpected updated source: %+v", updatedSource)
+	}
+
+	libraryResp := performJSONRequest(t, srv, token, http.MethodGet, "/api/v1/libraries/"+created.ID, nil)
+	if libraryResp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", libraryResp.Code, libraryResp.Body.String())
+	}
+	var library model.Library
+	decodeJSONResponse(t, libraryResp, &library)
+	if len(library.Sources) != 2 {
+		t.Fatalf("expected library detail to expose primary and extra sources, got %+v", library.Sources)
+	}
+
+	var primaryID string
+	for _, source := range library.Sources {
+		if source.IsPrimary {
+			primaryID = source.ID
+		}
+	}
+	if primaryID == "" {
+		t.Fatalf("expected a primary source in %+v", library.Sources)
+	}
+	deletePrimaryResp := performJSONRequest(t, srv, token, http.MethodDelete, "/api/v1/libraries/"+created.ID+"/sources/"+primaryID, nil)
+	if deletePrimaryResp.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 deleting primary source, got %d: %s", deletePrimaryResp.Code, deletePrimaryResp.Body.String())
+	}
+
+	deleteResp := performJSONRequest(t, srv, token, http.MethodDelete, "/api/v1/libraries/"+created.ID+"/sources/"+extraSource.ID, nil)
+	if deleteResp.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", deleteResp.Code, deleteResp.Body.String())
+	}
+	listResp := performJSONRequest(t, srv, token, http.MethodGet, "/api/v1/libraries/"+created.ID+"/sources", nil)
+	if listResp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", listResp.Code, listResp.Body.String())
+	}
+	var sources []model.LibrarySource
+	decodeJSONResponse(t, listResp, &sources)
+	if len(sources) != 1 || !sources[0].IsPrimary {
+		t.Fatalf("expected only primary source after delete, got %+v", sources)
+	}
+}
+
 func TestUpdateLibraryPersistsScanMode(t *testing.T) {
 	root := t.TempDir()
 	libraryDir := filepath.Join(root, "books")
@@ -311,6 +463,113 @@ func TestUpdateLibraryPersistsScanMode(t *testing.T) {
 	}
 	if scanMode != "manual" {
 		t.Fatalf("expected persisted scan mode manual, got %q", scanMode)
+	}
+}
+
+func TestLibraryVisibilityAndAccessControl(t *testing.T) {
+	root := t.TempDir()
+	privateDir := filepath.Join(root, "private-books")
+	otherDir := filepath.Join(root, "other-books")
+	publicDir := filepath.Join(root, "public-books")
+	for _, dir := range []string{privateDir, otherDir, publicDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %q: %v", dir, err)
+		}
+	}
+
+	srv, _, adminToken := newLibraryTestServer(t, []string{root}, nil)
+	reader, err := srv.auth.CreateUser("reader", "password", "user")
+	if err != nil {
+		t.Fatalf("create reader: %v", err)
+	}
+	tokenPair, err := srv.auth.Login("reader", "password")
+	if err != nil {
+		t.Fatalf("login reader: %v", err)
+	}
+
+	privateResp := performJSONRequest(t, srv, adminToken, http.MethodPost, "/api/v1/libraries", map[string]any{
+		"name":                  "Private Books",
+		"type":                  "book",
+		"path":                  privateDir,
+		"visibility":            "private",
+		"access_user_ids":       []string{reader.ID},
+		"metadata_apply_policy": "fill_missing",
+	})
+	if privateResp.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", privateResp.Code, privateResp.Body.String())
+	}
+	var privateLibrary model.Library
+	decodeJSONResponse(t, privateResp, &privateLibrary)
+	if privateLibrary.Visibility != model.LibraryVisibilityPrivate || privateLibrary.MetadataApplyPolicy != model.MetadataApplyFillMissing {
+		t.Fatalf("unexpected private library settings: %+v", privateLibrary)
+	}
+	if len(privateLibrary.AccessUserIDs) != 1 || privateLibrary.AccessUserIDs[0] != reader.ID {
+		t.Fatalf("expected reader access binding, got %+v", privateLibrary.AccessUserIDs)
+	}
+
+	createLibraryForTest(t, srv, adminToken, map[string]any{
+		"name":            "Other Private",
+		"type":            "book",
+		"path":            otherDir,
+		"visibility":      "private",
+		"access_user_ids": []string{},
+	})
+	createLibraryForTest(t, srv, adminToken, map[string]any{
+		"name":       "Public Books",
+		"type":       "book",
+		"path":       publicDir,
+		"visibility": "public",
+	})
+
+	readerListResp := performJSONRequest(t, srv, tokenPair.AccessToken, http.MethodGet, "/api/v1/libraries", nil)
+	if readerListResp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", readerListResp.Code, readerListResp.Body.String())
+	}
+	var readerLibraries []model.Library
+	decodeJSONResponse(t, readerListResp, &readerLibraries)
+	if len(readerLibraries) != 2 {
+		t.Fatalf("expected reader to see bound private and public libraries, got %+v", readerLibraries)
+	}
+
+	accessResp := performJSONRequest(t, srv, adminToken, http.MethodPut, "/api/v1/libraries/"+privateLibrary.ID+"/access", map[string]any{
+		"visibility":      "private",
+		"access_user_ids": []string{},
+	})
+	if accessResp.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", accessResp.Code, accessResp.Body.String())
+	}
+	readerGetResp := performJSONRequest(t, srv, tokenPair.AccessToken, http.MethodGet, "/api/v1/libraries/"+privateLibrary.ID, nil)
+	if readerGetResp.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 after access removal, got %d: %s", readerGetResp.Code, readerGetResp.Body.String())
+	}
+}
+
+func TestUpdateLibraryTypeRequiresEmptyLibrary(t *testing.T) {
+	root := t.TempDir()
+	libraryDir := filepath.Join(root, "books")
+	if err := os.MkdirAll(libraryDir, 0o755); err != nil {
+		t.Fatalf("mkdir library dir: %v", err)
+	}
+
+	srv, database, token := newLibraryTestServer(t, []string{root}, nil)
+	created := createLibraryForTest(t, srv, token, map[string]any{
+		"name": "Books",
+		"type": "book",
+		"path": libraryDir,
+	})
+
+	if _, err := database.Exec(
+		"INSERT INTO books (id, library_id, title, format, file_path) VALUES (?, ?, ?, ?, ?)",
+		"book-1", created.ID, "Existing", "epub", filepath.Join(libraryDir, "existing.epub"),
+	); err != nil {
+		t.Fatalf("insert book: %v", err)
+	}
+
+	resp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/libraries/"+created.ID, map[string]any{
+		"type": "manga",
+	})
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for non-empty type change, got %d: %s", resp.Code, resp.Body.String())
 	}
 }
 
@@ -1141,4 +1400,18 @@ type ioDiscard struct{}
 
 func (ioDiscard) Write(p []byte) (int, error) {
 	return len(p), nil
+}
+
+func TestSwitchingToPrivateRequiresAccessList(t *testing.T) {
+	root := t.TempDir()
+	srv, database, adminToken := newLibraryTestServer(t, []string{root}, nil)
+	readerID, readerToken := createAccessTestUser(t, srv, "reader")
+	created := createLibraryForTest(t, srv, adminToken, map[string]any{"name": "L", "type": "book", "path": root})
+	if _, err := database.Exec("INSERT INTO library_access (user_id, library_id) VALUES (?, ?)", readerID, created.ID); err != nil {
+		t.Fatalf("seed access: %v", err)
+	}
+	path := "/api/v1/libraries/" + created.ID
+	expectStatus(t, srv, adminToken, http.MethodPut, path, map[string]any{"visibility": "private"}, http.StatusBadRequest)
+	expectStatus(t, srv, adminToken, http.MethodPut, path, map[string]any{"visibility": "private", "access_user_ids": []string{}}, http.StatusOK)
+	expectStatus(t, srv, readerToken, http.MethodGet, path, nil, http.StatusForbidden)
 }

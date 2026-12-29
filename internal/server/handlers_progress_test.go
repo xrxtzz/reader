@@ -3,12 +3,15 @@ package server
 import (
 	"net/http"
 	"testing"
+
+	"github.com/xrxtzz/reader/internal/model"
 )
 
 func TestUpdateProgressPersistsAndUpdatesReadingState(t *testing.T) {
 	srv, database, token := newLibraryTestServer(t, nil, nil)
+	bookID := insertTestBookRecord(t, database, model.LibraryTypeBook, "epub")
 
-	insertResp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/progress/book/book-1", map[string]any{
+	insertResp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/progress/book/"+bookID, map[string]any{
 		"progress":    0.42,
 		"position":    `{"kind":"epub_cfi","cfi":"epubcfi(/6/4!/4/2/1:0)"}`,
 		"is_finished": false,
@@ -22,7 +25,7 @@ func TestUpdateProgressPersistsAndUpdatesReadingState(t *testing.T) {
 	var storedFinished bool
 	if err := database.QueryRow(
 		"SELECT progress, position, is_finished FROM reading_progress WHERE content_type = ? AND content_id = ?",
-		"book", "book-1",
+		"book", bookID,
 	).Scan(&storedProgress, &storedPosition, &storedFinished); err != nil {
 		t.Fatalf("query inserted progress: %v", err)
 	}
@@ -36,7 +39,7 @@ func TestUpdateProgressPersistsAndUpdatesReadingState(t *testing.T) {
 		t.Fatalf("expected unfinished progress after insert")
 	}
 
-	updateResp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/progress/book/book-1", map[string]any{
+	updateResp := performJSONRequest(t, srv, token, http.MethodPut, "/api/v1/progress/book/"+bookID, map[string]any{
 		"progress":    1,
 		"position":    `{"kind":"epub_cfi","cfi":"epubcfi(/6/8!/4/2/1:0)"}`,
 		"is_finished": true,
@@ -48,7 +51,7 @@ func TestUpdateProgressPersistsAndUpdatesReadingState(t *testing.T) {
 	var finishedAt string
 	if err := database.QueryRow(
 		"SELECT progress, position, is_finished, finished_at FROM reading_progress WHERE content_type = ? AND content_id = ?",
-		"book", "book-1",
+		"book", bookID,
 	).Scan(&storedProgress, &storedPosition, &storedFinished, &finishedAt); err != nil {
 		t.Fatalf("query updated progress: %v", err)
 	}

@@ -2,7 +2,7 @@
 status: tracker
 scope: implementation
 owner: delivery
-last_verified: "2026-07-10"
+last_verified: "2026-12-29"
 supersedes:
   - docs/checklist.md
 ---
@@ -95,7 +95,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 系统会拒绝与已有馆藏来源完全重复的路径 | E1 | legacy `/libraries` API 已拒绝 exact duplicate |
 | [x] | 系统会拒绝与已有馆藏来源父子重叠的路径 | E2 | legacy `/libraries` API 已拒绝 nested / ancestor overlaps |
 | [x] | 用户在提交前就能避免选择冲突来源路径 | E2 | Workbench 已做来源路径冲突预检查，create / update 仍由后端最终兜底拒绝 |
-| [x] | 一个馆藏可以聚合多个来源目录 | E5 | 已新增 `library_sources` 实体、admin API 和 Workbench 追加 / 移除来源目录入口；scanner 与 watcher 会按 legacy library 的多个来源根扫描 / 重扫 |
+| [x] | 一个馆藏可以聚合多个来源目录 | E5 | 已新增 `library_sources` 实体、admin API 和 Workbench 追加 / 移除来源目录入口；scanner 覆盖全部来源根；watcher 监听启用了 `watch_enabled` 的来源，来源变更后即时生效；upload / import 仍写入 primary source |
 
 ### 3.3 Collection Management
 
@@ -107,7 +107,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以删除馆藏 | E1 | 已支持 |
 | [x] | 用户可以声明馆藏的默认写入能力 | E1 | legacy library writable 已接入；目标上由 Source 显式配置与实际文件系统能力最终决定 |
 | [x] | 用户可以声明馆藏的默认导入策略 | E1 | import policy 已接入；目标上 Source 可覆盖默认值 |
-| [x] | 用户可以管理谁能访问某个馆藏 | E3 | legacy library 已支持 `public/private` 可见性和账号绑定；主要内容访问会按 public 或 `library_access` 过滤 |
+| [x] | 用户可以管理谁能访问某个馆藏 | E3 | legacy library 已支持 `public/private` 可见性和账号绑定；内容、进度、书签、书架 item、内容标签和搜索都按 public 或 `library_access` 校验；非管理员看不到馆藏 `path` / `sources`；书籍、漫画、论文列表、搜索和 OPDS 目录对管理员都跳过 `library_access` 过滤。保存语义与升级说明见 [Legacy Compatibility](../contracts/legacy-compatibility.md) |
 | [x] | 产品文档已把 Collection / 馆藏定义为正式概念 | E1 | 已建立正式术语、领域模型和 compatibility 文档 |
 | [ ] | Web 用户文案不再把馆藏称作书架 | E1 | `/collections` 当前仍显示“书架”，与真实 Shelf 冲突 |
 | [ ] | 新版公共 API 提供正式 Collection transport | E5 | 当前仍使用 `/api/v1/libraries` 与 `library_id` |
@@ -130,7 +130,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以手动触发扫描 | E1 | 已实现 |
 | [x] | 手动扫描会生成 job 记录 | E1 | 已实现 |
 | [x] | 系统可以定期自动扫描 | E2 | 已实现 |
-| [-] | 系统可以监听文件变更并重扫 | E2 | 现已支持递归 watcher，并会对 `create/write/remove/rename` 触发 `auto` library 重扫，删除内容也会从 catalog 中清理；但仍依赖底层文件系统事件能力，更细粒度的局部刷新仍未实现 |
+| [-] | 系统可以监听文件变更并重扫 | E2 | 现已支持递归 watcher，并会对 `create/write/remove/rename` 触发 `auto` library 重扫，删除内容也会从 catalog 中清理；API 修改馆藏或来源后会立即同步监听范围，并遵循来源的 `watch_enabled`；仍依赖底层文件系统事件能力，更细粒度的局部刷新仍未实现 |
 | [x] | 自动扫描和 watcher 重扫也会留下 job 记录 | E2 | 周期性自动扫描和 watcher 触发的重扫都已统一进入 scan jobs |
 | [-] | 用户可以直接上传文件进入系统 | E5 | Workbench 已支持书籍 / 论文单文件与漫画 `zip/cbz` 单文件上传；文件会先进入 `staging/uploads`，重复内容会按 fingerprint 冲突失败并进入 quarantine，失败 job 也可 retry，但仍缺 resumable upload、多文件/目录上传和更完整的 quarantine UX |
 | [-] | 用户可以在服务端侧执行手动导入 | E5 | Workbench 已支持把 mounted source 下的文件或漫画 series 目录导入到目标 library，并按 library import policy 生成 `manual_import` job；manual import 失败时已会保留 quarantine 语义并支持 retry，但仍缺更严格的 source 预检和更完整的批量导入 UX |
@@ -195,7 +195,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 用户可以浏览书籍内容库 | E2 | Web 已支持 |
 | [x] | 用户可以浏览漫画内容库 | E2 | Web 已支持 |
 | [x] | 用户可以浏览论文内容库 | E2 | Web 已支持 |
-| [x] | 用户可以搜索跨类型内容 | E2 | 已支持 |
+| [x] | 用户可以搜索跨类型内容 | E2 | 已支持；先按馆藏访问权过滤再分页 |
 | [-] | 搜索结果在打开前就足够有信息量 | E3 | 当前结果仍然过薄 |
 | [ ] | 用户可以按 facet / 条件进一步探索内容 | E3 | 未实现 |
 | [-] | 用户可以看到 continue reading | E3 | Dashboard 已补书籍 EPUB/PDF/TXT continue reading，仍未扩到其他内容类型 |
@@ -209,7 +209,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | 书籍有独立 detail 页面 | E5 | 新 Web 基线已补上 |
 | [x] | 漫画有独立 detail 页面 | E2 | 已实现 |
 | [x] | 论文有独立 detail 页面 | E5 | 新 Web 基线已补上 |
-| [x] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 都已接入 metadata、阅读入口、下载 / 章节访问和 organization panel，可直接管理标签与书架归属 |
+| [-] | detail 页面能统一展示 resume / metadata / organization / access | E5 | 三类 detail 已展示 metadata 和阅读、下载或章节访问；resume 只覆盖书籍；尚无书架与标签入口 |
 
 ### 3.9 Reading Access
 
@@ -248,13 +248,13 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以创建标签 | E1 | 已实现 |
-| [x] | 用户可以给内容打标签 | E2 | 已实现 |
-| [x] | 用户可以创建书架 | E1 | 已实现 |
-| [x] | 用户可以把内容加入书架 | E2 | 已实现 |
-| [x] | 用户可以把内容移出书架 | E1 | 后端已支持 |
-| [x] | 用户可以自然地在主路径中使用书架和标签 | E3 | 三类 detail 已接入标签 / 书架管理，Web 也新增整理页承接书架与标签浏览 |
-| [x] | 用户可以把标签作为浏览入口 | E3 | 整理页已支持选择 tag 后列出关联 book / manga / paper 内容 |
+| [-] | 用户可以创建标签 | E1 | 仅 v1 API；实例级全局标签，只有管理员可删除 |
+| [-] | 用户可以给内容打标签 | E2 | 仅 v1 API；校验内容存在性与馆藏访问权，但任何有访问权的用户都能改动共享标签 |
+| [-] | 用户可以创建书架 | E1 | 仅 v1 API；书架不属于任何馆藏 |
+| [-] | 用户可以把内容加入书架 | E2 | 仅 v1 API；校验内容存在性与馆藏访问权 |
+| [-] | 用户可以把内容移出书架 | E1 | 仅 v1 API |
+| [ ] | 用户可以自然地在主路径中使用书架和标签 | E3 | Web 尚无入口；Shelf / Tag 也仍没有 Collection scope |
+| [ ] | 用户可以把标签作为浏览入口 | E3 | 尚无按标签列出内容的接口或页面 |
 | [ ] | 每个 Shelf 明确属于一个 Collection 和一个用户 | E3 | 当前 `shelves` 只有 `user_id`，没有 `collection_id` |
 | [ ] | Shelf 只能包含所属馆藏中的内容 | E3 | 当前 shelf item 可以跨 legacy library 混装，且缺内容 FK |
 | [ ] | 现有跨馆藏 Shelf 具有可审计的拆分迁移流程 | E3 | 需要按内容所属馆藏拆分；空 Shelf 需要用户选择 |
@@ -295,7 +295,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [x] | Web 端 shell 提供全局搜索入口 | E2 | 共享 top bar 已提供全局 query field，并跳转到 Search 页带入 query |
 | [x] | Web 端拥有统一的设计 tokens 与页面原语 | E3 | 已完成第一版 CSS tokens 与 shared primitives；规范见 [Web System](../design/web-system.md) |
 | [x] | 当前 Web 页面完成统一视觉翻新 | E3 | 登录、Dashboard、馆藏、搜索、详情页、Reader、Workbench 已完成第一版视觉收口 |
-| [ ] | Web 导航使用“馆藏 / 书架 / 搜索”的正式术语 | E1 | 当前 `/collections` 仍叫“书架”，`/organization` 才承载真实 Shelf，`/search` 导航又叫“发现” |
+| [ ] | Web 导航使用“馆藏 / 书架 / 搜索”的正式术语 | E1 | 当前 `/collections` 仍叫“书架”，`/search` 导航又叫“发现” |
 | [-] | Web 端拥有统一的 loading / empty / error 表达 | E3 | 主要页面已统一，仍未覆盖所有未来页面 |
 
 ### 4.2 Home Experience
@@ -314,7 +314,7 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 | [-] | 管理员可以管理用户 | E2 | 当前 Workbench 先恢复可见性，增删改 UI 待补 |
 | [x] | 管理员可以管理馆藏 | E2 | Workbench 已有 legacy Library create / edit / scan / delete 基线 |
 | [x] | 管理员可以从已挂载目录中选择内容来源 | E2 | 已实现路径浏览、来源选择和冲突预检 |
-| [x] | 管理员可以给既有馆藏追加 / 移除来源目录 | E2 | Workbench 已接入 per-library ingestion source 创建与删除，后端会维护 primary source 并拒绝删除 |
+| [x] | 管理员可以给既有馆藏追加 / 移除来源目录 | E2 | Workbench 已接入 per-library ingestion source 创建、删除和监听开关，后端会维护 primary source 并拒绝删除 |
 | [x] | 管理员可以查看 jobs | E3 | Workbench 已接入 |
 | [x] | 管理端可以查看挂载和来源健康状态 | E2 | Workbench 已展示详细 source status、可读性说明和错误信息 |
 | [-] | 管理页整体体验达到工作台级别 | E5 | Workbench 当前视觉已达到统一工作台基线，但批量导入、用户管理和更完整失败排查能力仍偏薄 |
@@ -337,12 +337,12 @@ Checklist 是能力地图的可验证实现切片，不重新拥有目标定义�
 
 | 状态 | 产品能力 | E | 说明 |
 |---|---|---:|---|
-| [x] | 用户可以在 Web 端管理书架 | E2 | 整理页和 detail organization panel 已支持创建书架、加入内容和移除内容 |
-| [x] | 用户可以查看书架详情 | E2 | 整理页选择书架后会展示该书架内的 book / manga / paper 内容 |
-| [x] | 用户可以在内容主路径中使用书架动作 | E2 | Book / Manga / Paper detail 都已接入书架 membership 动作 |
-| [x] | 用户可以在内容主路径中使用标签动作 | E2 | Book / Manga / Paper detail 都已接入标签创建、加入和移除动作 |
-| [x] | 用户可以从标签开始浏览内容 | E3 | 整理页选择标签后会通过 tag items 汇总关联内容 |
-| [ ] | 用户从某个馆藏进入该馆藏的书架 | E3 | 当前书架与标签是全局独立页面 |
+| [ ] | 用户可以在 Web 端管理书架 | E2 | Web 尚未接入 |
+| [-] | 用户可以查看书架详情 | E2 | 仅 v1 API 返回可访问的 item 引用；Web 尚未接入 |
+| [ ] | 用户可以在内容主路径中使用书架动作 | E2 | detail 页面尚未接入 |
+| [ ] | 用户可以在内容主路径中使用标签动作 | E2 | detail 页面尚未接入 |
+| [ ] | 用户可以从标签开始浏览内容 | E3 | 尚未实现 |
+| [ ] | 用户从某个馆藏进入该馆藏的书架 | E3 | 当前 Shelf / Tag 是全局对象，也没有馆藏内入口 |
 | [ ] | 馆藏内书架不展示或接收其他馆藏内容 | E2 | 目标 Collection scope 尚未实现 |
 
 ---

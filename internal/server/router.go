@@ -27,6 +27,7 @@ type Server struct {
 	mediaRoots               []string
 	metadataAutoFetchDefault bool
 	onScanRequest            func(model.Library) error
+	onLibrariesChanged       func()
 }
 
 func New(db *sql.DB, authService *auth.Service, searchIdx *search.Index, metaSvc *metadata.Service) *Server {
@@ -89,6 +90,12 @@ func (s *Server) setupRoutes() {
 			r.Get("/libraries/{id}", s.handleGetLibrary)
 			r.Put("/libraries/{id}", s.handleUpdateLibrary)
 			r.Delete("/libraries/{id}", s.handleDeleteLibrary)
+			r.Get("/libraries/{id}/access", s.handleGetLibraryAccess)
+			r.Put("/libraries/{id}/access", s.handleUpdateLibraryAccess)
+			r.Get("/libraries/{id}/sources", s.handleListLibraryIngestionSources)
+			r.Post("/libraries/{id}/sources", s.handleCreateLibraryIngestionSource)
+			r.Put("/libraries/{id}/sources/{sourceId}", s.handleUpdateLibraryIngestionSource)
+			r.Delete("/libraries/{id}/sources/{sourceId}", s.handleDeleteLibraryIngestionSource)
 			r.Post("/libraries/{id}/scan", s.handleScanLibrary)
 			r.Post("/libraries/{id}/import", s.handleImportLibrary)
 			r.Post("/libraries/{id}/upload", s.handleUploadLibrary)
