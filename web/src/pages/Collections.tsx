@@ -65,7 +65,7 @@ export default function Collections() {
 
   return (
     <div className="page-stack">
-      <PageHeader title="书架" />
+      <PageHeader title="馆藏" />
 
       <div className="editorial-layout">
         <div className="editorial-main">

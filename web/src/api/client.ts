@@ -21,7 +21,15 @@ function isFormDataBody(body: BodyInit | null | undefined): body is FormData {
   return typeof FormData !== 'undefined' && body instanceof FormData;
 }
 
-async function request<T>(path: string, options?: RequestInit, anonymous = false): Promise<T> {
+export function requestV2<T>(path: string, options?: RequestInit): Promise<T> {
+  return send<T>(`/api/v2${path}`, options, false);
+}
+
+export function request<T>(path: string, options?: RequestInit, anonymous = false): Promise<T> {
+  return send<T>(`${BASE}${path}`, options, anonymous);
+}
+
+async function send<T>(url: string, options: RequestInit | undefined, anonymous: boolean): Promise<T> {
   const headers = new Headers(options?.headers);
   const token = anonymous ? null : accessToken();
 
@@ -32,7 +40,7 @@ async function request<T>(path: string, options?: RequestInit, anonymous = false
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${BASE}${path}`, { ...options, headers });
+  const response = await fetch(url, { ...options, headers });
 
   if (response.status === 401 && !anonymous) {
     const refreshed = await tryRefresh();
@@ -45,7 +53,7 @@ async function request<T>(path: string, options?: RequestInit, anonymous = false
       if (freshToken) {
         retryHeaders.set('Authorization', `Bearer ${freshToken}`);
       }
-      const retryResponse = await fetch(`${BASE}${path}`, { ...options, headers: retryHeaders });
+      const retryResponse = await fetch(url, { ...options, headers: retryHeaders });
       if (!retryResponse.ok) {
         const failure = await extractError(retryResponse);
         throw new ApiError(failure.message, retryResponse.status, failure.body);
@@ -80,6 +88,9 @@ async function extractError(response: Response): Promise<{ message: string; body
     const error = (body as { error?: unknown }).error;
     if (typeof error === 'string') {
       return { message: error, body };
+    }
+    if (error && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string') {
+      return { message: (error as { message: string }).message, body };
     }
   }
   return { message: `API error: ${response.status}`, body };
@@ -341,6 +352,7 @@ export interface Book {
 
 export interface MangaSeries {
   id: string;
+  library_id: string;
   title: string;
   title_original?: string;
   author?: string;
@@ -369,6 +381,7 @@ export interface PaperAuthor {
 
 export interface Paper {
   id: string;
+  library_id: string;
   title: string;
   abstract?: string;
   doi?: string;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, authUrl } from '../api/client';
 import { ContentMetadataPanel } from '../components/ContentMetadataPanel';
+import { ContentOrganizationPanel } from '../features/organization/ContentOrganizationPanel';
 import { EmptyState, PageHeader, Panel, StatusBadge } from '../components/ui';
 import type { MangaChapter, MangaSeries } from '../api/client';
 import { useParams } from 'react-router-dom';
@@ -166,6 +167,8 @@ export default function MangaDetail() {
           </div>
         )}
       </Panel>
+
+      <ContentOrganizationPanel key={series.id} collectionId={series.library_id} type="manga" id={series.id} />
 
       <ContentMetadataPanel
         metadataSource={series.metadata_source}

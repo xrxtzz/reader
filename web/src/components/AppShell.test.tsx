@@ -26,7 +26,7 @@ function renderShell(initialPath = '/') {
       <Routes>
         <Route path="/" element={<AppShell />}>
           <Route index element={<Placeholder label="概览页" />} />
-          <Route path="collections" element={<Placeholder label="书架页" />} />
+          <Route path="collections" element={<Placeholder label="馆藏页" />} />
           <Route path="search" element={<Placeholder label="搜索页" />} />
           <Route path="workbench" element={<Placeholder label="工作台页" />} />
         </Route>
@@ -58,8 +58,9 @@ describe('AppShell', () => {
     renderShell('/collections');
 
     expect(screen.getByRole('link', { name: '概览' })).toHaveAttribute('href', '/');
-    expect(screen.getByRole('link', { name: '书架' })).toHaveAttribute('href', '/collections');
-    expect(screen.getByRole('link', { name: '发现' })).toHaveAttribute('href', '/search');
+    expect(screen.getByRole('link', { name: '馆藏' })).toHaveAttribute('href', '/collections');
+    expect(screen.getByRole('link', { name: '搜索' })).toHaveAttribute('href', '/search');
+    expect(screen.getByRole('link', { name: '书架与标签' })).toHaveAttribute('href', '/organization');
     expect(screen.queryByRole('link', { name: '工作台' })).not.toBeInTheDocument();
     expect(screen.getByText('reader · 阅读模式')).toBeInTheDocument();
     expect(screen.getByText('reader@example.test')).toBeInTheDocument();

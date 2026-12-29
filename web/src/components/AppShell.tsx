@@ -20,8 +20,9 @@ const navigation: Array<{ label: string; items: NavigationItem[] }> = [
   {
     label: '我的',
     items: [
-      { to: '/collections', label: '书架', icon: 'library' },
-      { to: '/search', label: '发现', icon: 'search' },
+      { to: '/collections', label: '馆藏', icon: 'library' },
+      { to: '/search', label: '搜索', icon: 'search' },
+      { to: '/organization', label: '书架与标签', icon: 'bookmark' },
     ],
   },
   {
