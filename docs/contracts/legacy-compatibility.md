@@ -336,7 +336,7 @@ owner_user_id  NULL for collection_shared; required for personal
 
 旧 Tag 没有 owner，迁移出的 `active` Tag 一律为 `collection_shared`，只有管理员可以继续管理和分配。拆分映射同样记录在 `organization_migrations`。
 
-`normalized_name` 为去掉两端空格并把 ASCII 字母转为小写后的名称。同一馆藏内归一化后重名的旧 Tag，除第一个外追加 ` (n)` 后缀。
+`normalized_name` 为去掉两端空格并把 ASCII 字母转为小写后的名称。同一馆藏内归一化后重名的旧 Tag，第一个保留原名，其余追加 ` (n)` 后缀；`n` 从 2 起取最小整数，使结果在该馆藏内不与任何已保留名称或其他后缀结果冲突，包括馆藏里原本就叫 `one (2)` 的标签。
 
 唯一索引：
 

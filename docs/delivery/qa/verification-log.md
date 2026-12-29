@@ -66,6 +66,7 @@ supersedes:
 2026-12-29 验证：
 
 - `internal/db/organization_migration_test.go` 覆盖 Shelf 的单馆藏、跨馆藏、空、孤儿和访问冲突，以及 Tag 的单馆藏、跨馆藏、未使用、孤儿和归一化重名，并验证迁移回滚。
+- `TestCollectionScopedOrganizationMigrationAvoidsExistingSuffixes` 验证：同一馆藏已有 `One`、`one`、`one (2)`、`one (3)` 时，迁移把重复的 `one` 改成 `one (4)`，唯一索引可以建立。
 - `internal/server/organization_test.go` 覆盖访问校验、跨馆藏拒绝、私有书架与个人标签隔离、共享标签权限、排序、v1 adapter 和迁移待处理队列。
 - HTTP E2E 对书籍、漫画和论文分别创建并关联书架和标签，检查书架详情与标签结果返回 ContentSummary。
 - 无头 Chrome 在升级旧数据库后的实例上实际操作：处理迁移待处理项；从馆藏浏览页进入书架并新建、加入、排序、改名、移出和删除；三类详情页加入书架并打标签；按标签浏览；普通读者看不到他人的个人标签和私有书架，他人公开书架只读。打开书架时没有逐项请求内容详情。

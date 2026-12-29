@@ -167,15 +167,43 @@ CREATE TABLE tags_new (
     )
 );
 
+CREATE TEMP TABLE tag_migration_candidates AS
+SELECT g.target_id, g.library_id, t.name, lower(trim(t.name)) AS normalized,
+       ROW_NUMBER() OVER (PARTITION BY g.library_id, lower(trim(t.name)) ORDER BY t.name, t.id) AS dup
+FROM tag_migration_groups g JOIN tags t ON t.id = g.tag_id;
+
+CREATE TEMP TABLE tag_reserved_names AS
+SELECT library_id, normalized
+FROM tag_migration_candidates
+WHERE dup = 1;
+
+CREATE TEMP TABLE tag_rename_suffix AS
+WITH RECURSIVE suffix(n) AS (
+    SELECT 2
+    UNION ALL
+    SELECT n + 1 FROM suffix WHERE n < 100000
+)
+SELECT c.target_id, MIN(suffix.n) AS n
+FROM tag_migration_candidates c
+JOIN suffix
+WHERE c.dup > 1
+  AND NOT EXISTS (
+      SELECT 1 FROM tag_reserved_names r
+      WHERE r.library_id = c.library_id
+        AND r.normalized = c.normalized || ' (' || suffix.n || ')'
+  )
+GROUP BY c.target_id;
+
 INSERT INTO tags_new (id, library_id, scope, owner_user_id, name, normalized_name)
-SELECT target_id, library_id, 'collection_shared', NULL,
-       CASE WHEN dup = 1 THEN name ELSE name || ' (' || dup || ')' END,
-       CASE WHEN dup = 1 THEN normalized ELSE normalized || ' (' || dup || ')' END
-FROM (
-    SELECT g.target_id, g.library_id, t.name, lower(trim(t.name)) AS normalized,
-           ROW_NUMBER() OVER (PARTITION BY g.library_id, lower(trim(t.name)) ORDER BY t.name, t.id) AS dup
-    FROM tag_migration_groups g JOIN tags t ON t.id = g.tag_id
-);
+SELECT c.target_id, c.library_id, 'collection_shared', NULL,
+       CASE WHEN s.n IS NULL THEN c.name ELSE c.name || ' (' || s.n || ')' END,
+       CASE WHEN s.n IS NULL THEN c.normalized ELSE c.normalized || ' (' || s.n || ')' END
+FROM tag_migration_candidates c
+LEFT JOIN tag_rename_suffix s ON s.target_id = c.target_id;
+
+DROP TABLE tag_rename_suffix;
+DROP TABLE tag_reserved_names;
+DROP TABLE tag_migration_candidates;
 
 INSERT INTO tags_new (id, name, normalized_name, migration_status)
 SELECT t.id, t.name, lower(trim(t.name)), 'needs_scope_choice'

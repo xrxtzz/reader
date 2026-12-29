@@ -102,3 +102,61 @@ func TestCollectionScopedOrganizationMigration(t *testing.T) {
 	check(str(`SELECT COUNT(*) FROM shelf_items WHERE shelf_id='orphan' AND content_id='gone'`), "1")
 	check(str(`SELECT tag_id FROM book_tags WHERE book_id='a2'`), "t4")
 }
+
+func TestCollectionScopedOrganizationMigrationAvoidsExistingSuffixes(t *testing.T) {
+	database, err := Open(filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	goose.SetBaseFS(migrations)
+	goose.SetLogger(goose.NopLogger())
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(database, "migrations", 9); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := database.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	str := func(q string, args ...any) string {
+		t.Helper()
+		var v sql.NullString
+		if err := database.QueryRow(q, args...).Scan(&v); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+		return v.String
+	}
+
+	exec(`INSERT INTO libraries (id, name, type, path) VALUES ('la', 'A', 'book', '/a'), ('lb', 'B', 'book', '/b')`)
+	exec(`INSERT INTO books (id, library_id, title, format, file_path) VALUES
+		('a1','la','a1','epub','/a1'), ('a2','la','a2','epub','/a2'),
+		('a3','la','a3','epub','/a3'), ('a4','la','a4','epub','/a4'),
+		('b1','lb','b1','epub','/b1')`)
+	exec(`INSERT INTO tags (id, name) VALUES
+		('t-one', 'One'), ('t-dup', 'one'), ('t-two', 'one (2)'), ('t-three', 'one (3)'),
+		('t-other', 'Other')`)
+	exec(`INSERT INTO book_tags (book_id, tag_id) VALUES
+		('a1','t-one'), ('a2','t-dup'), ('a3','t-two'), ('a4','t-three'), ('b1','t-other')`)
+
+	if err := goose.Up(database, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(got, want string) {
+		t.Helper()
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	check(str(`SELECT name FROM tags WHERE id='t-one'`), "One")
+	check(str(`SELECT name FROM tags WHERE id='t-two'`), "one (2)")
+	check(str(`SELECT name FROM tags WHERE id='t-three'`), "one (3)")
+	check(str(`SELECT name FROM tags WHERE id='t-dup'`), "one (4)")
+	check(str(`SELECT COUNT(DISTINCT normalized_name) FROM tags WHERE library_id='la' AND scope='collection_shared'`), "4")
+	check(str(`SELECT name FROM tags WHERE library_id='lb'`), "Other")
+}
