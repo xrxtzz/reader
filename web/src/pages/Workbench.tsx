@@ -66,6 +66,24 @@ const defaultForm = {
   metadataApplyPolicy: 'overwrite_unlocked' as MetadataApplyPolicy,
 };
 
+function libraryAccessUpdate(
+  library: Library,
+  form: { visibility: LibraryVisibility; accessUserIds: string[] },
+): { visibility?: LibraryVisibility; access_user_ids?: string[] } {
+  if (form.visibility !== library.visibility) {
+    return {
+      visibility: form.visibility,
+      access_user_ids: form.visibility === 'private' ? form.accessUserIds : [],
+    };
+  }
+  if (form.visibility !== 'private') {
+    return {};
+  }
+  const saved = new Set(library.access_user_ids || []);
+  const unchanged = saved.size === form.accessUserIds.length && form.accessUserIds.every((id) => saved.has(id));
+  return unchanged ? {} : { access_user_ids: form.accessUserIds };
+}
+
 function isSupportedImportCandidate(libraryType: Library['type'], path: string, isDirectory: boolean) {
   const lowerPath = path.toLowerCase();
 
@@ -127,7 +145,8 @@ function metadataDefaultsForType(catalog: MetadataProviderCatalog | null, type: 
   };
 }
 
-function providerSelectionSummary(available: MetadataProviderOption[] | undefined, selected: string[]) {
+function providerSelectionSummary(available: MetadataProviderOption[] | undefined, selected: string[] | null | undefined = []) {
+  selected = selected || [];
   if (selected.length === 0) {
     return '已关闭';
   }
@@ -187,6 +206,7 @@ export default function Workbench() {
     () => libraries.find((library) => library.id === editingLibraryId) || null,
     [editingLibraryId, libraries],
   );
+  const readerUsers = useMemo(() => users.filter((entry) => entry.role !== 'admin'), [users]);
   const selectedImportLibrary = useMemo(
     () => libraries.find((library) => library.id === selectedImportLibraryId) || null,
     [libraries, selectedImportLibraryId],
@@ -321,8 +341,7 @@ export default function Workbench() {
           name: form.name.trim(),
           type: form.type,
           path: selectedPath,
-          visibility: form.visibility,
-          access_user_ids: form.accessUserIds,
+          ...libraryAccessUpdate(editingLibrary, form),
           scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
@@ -337,7 +356,7 @@ export default function Workbench() {
           type: form.type,
           path: selectedPath,
           visibility: form.visibility,
-          access_user_ids: form.accessUserIds,
+          access_user_ids: form.visibility === 'private' ? form.accessUserIds : [],
           scan_mode: form.scanMode,
           writable: form.writable,
           import_policy: form.importPolicy,
@@ -364,25 +383,26 @@ export default function Workbench() {
       name: library.name,
       type: library.type,
       visibility: library.visibility,
-      accessUserIds: [...(library.access_user_ids || [])],
+      accessUserIds: library.visibility === 'private' ? [...(library.access_user_ids || [])] : [],
       scanMode: library.scan_mode,
       writable: library.writable,
       importPolicy: library.import_policy,
       metadataAutoFetch: library.metadata_auto_fetch,
-      metadataProviderOrder: [...library.metadata_provider_order],
-      imageProviderOrder: [...library.image_provider_order],
+      metadataProviderOrder: [...(library.metadata_provider_order || [])],
+      imageProviderOrder: [...(library.image_provider_order || [])],
       metadataApplyPolicy: library.metadata_apply_policy,
     });
     setProviderConfigOpen(true);
     setFormError('');
     setError('');
 
-    const nextRoot = findSourceRootForPath(library.path, sources);
+    const libraryPath = library.path || '';
+    const nextRoot = findSourceRootForPath(libraryPath, sources);
     setSelectedRoot(nextRoot);
-    setSelectedPath(library.path);
+    setSelectedPath(libraryPath);
 
     try {
-      const listing = await api.getLibraryDirectories(library.path);
+      const listing = await api.getLibraryDirectories(libraryPath);
       setDirectoryListing(listing);
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取目录失败');
@@ -422,12 +442,26 @@ export default function Workbench() {
         path: selectedPath,
         writable: library.writable,
         import_policy: library.import_policy,
-        watch_enabled: library.scan_mode === 'auto',
+        watch_enabled: true,
       });
       setSourceMessage(`已把 ${selectedPath} 加入「${library.name}」来源。`);
       await loadData();
     } catch (err) {
       setSourceError(err instanceof Error ? err.message : '添加来源失败');
+    } finally {
+      setUpdatingSourceId('');
+    }
+  }
+
+  async function handleToggleSourceWatch(library: Library, sourceId: string, watchEnabled: boolean) {
+    setUpdatingSourceId(sourceId);
+    setSourceMessage('');
+    setSourceError('');
+    try {
+      await api.updateLibraryIngestionSource(library.id, sourceId, { watch_enabled: watchEnabled });
+      await loadData();
+    } catch (err) {
+      setSourceError(err instanceof Error ? err.message : '更新来源失败');
     } finally {
       setUpdatingSourceId('');
     }
@@ -701,32 +735,35 @@ export default function Workbench() {
               </select>
             </label>
 
-            <div className="field field-full">
-              <span className="field-label">可访问账号</span>
-              {users.length === 0 ? (
-                <p className="mini-empty">当前没有可绑定账号。</p>
-              ) : (
-                <div className="stack-list">
-                  {users.map((entry) => (
-                    <label key={entry.id} className="checkbox-row provider-row">
-                      <input
-                        type="checkbox"
-                        checked={form.accessUserIds.includes(entry.id)}
-                        onChange={(event) => {
-                          setForm((current) => ({
-                            ...current,
-                            accessUserIds: event.target.checked
-                              ? [...current.accessUserIds, entry.id]
-                              : current.accessUserIds.filter((id) => id !== entry.id),
-                          }));
-                        }}
-                      />
-                      <span>{entry.username} · {userRoleLabels[entry.role] || entry.role}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
+            {form.visibility === 'private' ? (
+              <div className="field field-full">
+                <span className="field-label">可访问账号</span>
+                {readerUsers.length === 0 ? (
+                  <p className="mini-empty">当前没有可绑定的读者账号，仅管理员可访问。</p>
+                ) : (
+                  <div className="stack-list">
+                    <p className="muted-copy">管理员始终可访问。未勾选任何读者时，仅管理员可访问。</p>
+                    {readerUsers.map((entry) => (
+                      <label key={entry.id} className="checkbox-row provider-row">
+                        <input
+                          type="checkbox"
+                          checked={form.accessUserIds.includes(entry.id)}
+                          onChange={(event) => {
+                            setForm((current) => ({
+                              ...current,
+                              accessUserIds: event.target.checked
+                                ? [...current.accessUserIds, entry.id]
+                                : current.accessUserIds.filter((id) => id !== entry.id),
+                            }));
+                          }}
+                        />
+                        <span>{entry.username} · {userRoleLabels[entry.role] || entry.role}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             <label className="field field-full">
               <span className="field-label">目录路径</span>
@@ -1092,40 +1129,53 @@ export default function Workbench() {
                         {(library.sources && library.sources.length > 0 ? library.sources : [{
                           id: `${library.id}:legacy`,
                           library_id: library.id,
-                          path: library.path,
+                          path: library.path || '',
                           mode: 'watch_folder' as const,
                           writable: library.writable,
                           import_policy: library.import_policy,
-                          watch_enabled: library.scan_mode === 'auto',
+                          watch_enabled: true,
                           is_primary: true,
                           created_at: library.created_at,
                           updated_at: library.created_at,
-                        }]).map((source) => (
-                          <div key={source.id} className="list-row library-source-row">
-                            <div>
-                              <h3>{source.is_primary ? '主来源' : '附加来源'}</h3>
-                              <p>{source.path}</p>
+                        }]).map((source) => {
+                          const watching = library.scan_mode === 'auto' && source.watch_enabled;
+                          return (
+                            <div key={source.id} className="list-row library-source-row">
+                              <div>
+                                <h3>{source.is_primary ? '主来源' : '附加来源'}</h3>
+                                <p>{source.path}</p>
+                              </div>
+                              <div className="row-meta row-actions">
+                                <StatusBadge tone={watching ? 'info' : 'neutral'}>
+                                  {watching ? '监听' : '手动'}
+                                </StatusBadge>
+                                <StatusBadge tone={source.writable ? 'info' : 'neutral'}>
+                                  {source.writable ? '可写' : '只读'}
+                                </StatusBadge>
+                                {library.scan_mode === 'auto' && library.sources?.length ? (
+                                  <button
+                                    type="button"
+                                    className="button button-secondary button-compact"
+                                    disabled={updatingSourceId === source.id}
+                                    onClick={() => void handleToggleSourceWatch(library, source.id, !source.watch_enabled)}
+                                  >
+                                    {source.watch_enabled ? '停止监听' : '开启监听'}
+                                  </button>
+                                ) : null}
+                                {!source.is_primary ? (
+                                  <button
+                                    type="button"
+                                    className="button button-secondary button-compact"
+                                    disabled={updatingSourceId === source.id}
+                                    onClick={() => void handleDeleteLibrarySource(library, source.id)}
+                                  >
+                                    {updatingSourceId === source.id ? '移除中…' : '移除'}
+                                  </button>
+                                ) : null}
+                              </div>
                             </div>
-                            <div className="row-meta row-actions">
-                              <StatusBadge tone={source.watch_enabled ? 'info' : 'neutral'}>
-                                {source.watch_enabled ? '监听' : '手动'}
-                              </StatusBadge>
-                              <StatusBadge tone={source.writable ? 'info' : 'neutral'}>
-                                {source.writable ? '可写' : '只读'}
-                              </StatusBadge>
-                              {!source.is_primary ? (
-                                <button
-                                  type="button"
-                                  className="button button-secondary button-compact"
-                                  disabled={updatingSourceId === source.id}
-                                  onClick={() => void handleDeleteLibrarySource(library, source.id)}
-                                >
-                                  {updatingSourceId === source.id ? '移除中…' : '移除'}
-                                </button>
-                              ) : null}
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
 

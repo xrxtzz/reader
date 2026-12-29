@@ -1401,3 +1401,17 @@ type ioDiscard struct{}
 func (ioDiscard) Write(p []byte) (int, error) {
 	return len(p), nil
 }
+
+func TestSwitchingToPrivateRequiresAccessList(t *testing.T) {
+	root := t.TempDir()
+	srv, database, adminToken := newLibraryTestServer(t, []string{root}, nil)
+	readerID, readerToken := createAccessTestUser(t, srv, "reader")
+	created := createLibraryForTest(t, srv, adminToken, map[string]any{"name": "L", "type": "book", "path": root})
+	if _, err := database.Exec("INSERT INTO library_access (user_id, library_id) VALUES (?, ?)", readerID, created.ID); err != nil {
+		t.Fatalf("seed access: %v", err)
+	}
+	path := "/api/v1/libraries/" + created.ID
+	expectStatus(t, srv, adminToken, http.MethodPut, path, map[string]any{"visibility": "private"}, http.StatusBadRequest)
+	expectStatus(t, srv, adminToken, http.MethodPut, path, map[string]any{"visibility": "private", "access_user_ids": []string{}}, http.StatusOK)
+	expectStatus(t, srv, readerToken, http.MethodGet, path, nil, http.StatusForbidden)
+}

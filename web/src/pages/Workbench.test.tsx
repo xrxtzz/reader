@@ -390,8 +390,6 @@ describe('Workbench', () => {
         name: 'Books Revised',
         type: 'book',
         path: '/media/books',
-        visibility: 'public',
-        access_user_ids: [],
         scan_mode: 'auto',
         writable: true,
         import_policy: 'copy',
@@ -402,6 +400,105 @@ describe('Workbench', () => {
       }),
     );
     expect(await screen.findByRole('button', { name: '创建馆藏' })).toBeInTheDocument();
+  });
+
+  it('only saves library access when the admin changes it', async () => {
+    const readers: User[] = [
+      { id: 'reader-1', username: 'alice', role: 'user', created_at: '2026-04-20T00:00:00Z' },
+      { id: 'reader-2', username: 'bob', role: 'user', created_at: '2026-04-20T00:00:00Z' },
+    ];
+    const base = withLibraryDefaults({
+      id: 'library-1',
+      name: 'Books',
+      type: 'book',
+      path: '/media/books',
+      scan_mode: 'auto',
+      writable: false,
+      import_policy: 'reference',
+      access_user_ids: ['reader-1', 'reader-2'],
+      created_at: '2026-04-20T00:00:00Z',
+    });
+    const privateLibrary: Library = { ...base, id: 'library-2', name: 'Secret', path: '/media/secret', visibility: 'private', access_user_ids: ['reader-1'] };
+    bootstrapWorkbench({
+      libraries: [base, privateLibrary],
+      users: readers,
+      sources: [{ path: '/media', exists: true, is_directory: true, accessible: true, status: 'available' }],
+    });
+    const updateLibrary = vi.spyOn(api, 'updateLibrary').mockResolvedValue(base);
+    const edit = async (name: string) => {
+      const heading = await screen.findByRole('heading', { name });
+      fireEvent.click(within(heading.closest('.workbench-library-card') as HTMLElement).getByRole('button', { name: '编辑' }));
+      return screen.findByRole('button', { name: '保存修改' });
+    };
+    const save = async (button: HTMLElement, calls: number) => {
+      fireEvent.click(button);
+      await waitFor(() => expect(updateLibrary).toHaveBeenCalledTimes(calls));
+      await screen.findByRole('button', { name: '创建馆藏' });
+      return updateLibrary.mock.calls[calls - 1][1];
+    };
+
+    render(<Workbench />);
+
+    let button = await edit('Books');
+    expect(screen.queryByText('可访问账号')).not.toBeInTheDocument();
+    let payload = await save(button, 1);
+    expect(payload).not.toHaveProperty('visibility');
+    expect(payload).not.toHaveProperty('access_user_ids');
+
+    button = await edit('Books');
+    fireEvent.change(screen.getByLabelText('可见性'), { target: { value: 'private' } });
+    expect(screen.getByRole('checkbox', { name: 'alice · 读者' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'bob · 读者' }));
+    payload = await save(button, 2);
+    expect(payload).toMatchObject({ visibility: 'private', access_user_ids: ['reader-2'] });
+
+    button = await edit('Secret');
+    payload = await save(button, 3);
+    expect(payload).not.toHaveProperty('access_user_ids');
+
+    button = await edit('Secret');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'bob · 读者' }));
+    payload = await save(button, 4);
+    expect(payload).not.toHaveProperty('visibility');
+    expect(payload).toMatchObject({ access_user_ids: ['reader-1', 'reader-2'] });
+
+    button = await edit('Secret');
+    fireEvent.change(screen.getByLabelText('可见性'), { target: { value: 'public' } });
+    payload = await save(button, 5);
+    expect(payload).toMatchObject({ visibility: 'public', access_user_ids: [] });
+  });
+
+  it('toggles watching for a library source', async () => {
+    const source = {
+      id: 'source-1',
+      library_id: 'library-1',
+      path: '/media/books',
+      mode: 'watch_folder' as const,
+      writable: false,
+      import_policy: 'reference' as const,
+      watch_enabled: true,
+      is_primary: true,
+      created_at: '2026-04-20T00:00:00Z',
+      updated_at: '2026-04-20T00:00:00Z',
+    };
+    bootstrapWorkbench({
+      libraries: [withLibraryDefaults({
+        id: 'library-1',
+        name: 'Books',
+        type: 'book',
+        path: '/media/books',
+        scan_mode: 'auto',
+        writable: false,
+        import_policy: 'reference',
+        sources: [source],
+        created_at: '2026-04-20T00:00:00Z',
+      })],
+    });
+    const updateSource = vi.spyOn(api, 'updateLibraryIngestionSource').mockResolvedValue({ ...source, watch_enabled: false });
+
+    render(<Workbench />);
+    fireEvent.click(await screen.findByRole('button', { name: '停止监听' }));
+    await waitFor(() => expect(updateSource).toHaveBeenCalledWith('library-1', 'source-1', { watch_enabled: false }));
   });
 
   it('surfaces useful conflict details when updateLibrary returns a server-side 409', async () => {

@@ -500,6 +500,10 @@ func (s *Server) handleUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, errorResponse{"visibility must be public or private"})
 			return
 		}
+		if current.Visibility != model.LibraryVisibilityPrivate && *req.Visibility == model.LibraryVisibilityPrivate && req.AccessUserIDs == nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{"access_user_ids is required when switching a library to private"})
+			return
+		}
 		current.Visibility = *req.Visibility
 	}
 	if req.MetadataApplyPolicy != nil {
