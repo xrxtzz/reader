@@ -29,6 +29,7 @@ Thumbs.db
 *.bleve/
 /.runtime/
 /.runtime-ui/
+/.runtime-e2e-media/
 /data/
 .gocache/
 .gomodcache/
