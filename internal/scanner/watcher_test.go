@@ -332,6 +332,45 @@ func TestScannerSkipsGeneratedDirectories(t *testing.T) {
 	}
 }
 
+func TestScannerScansBooksAcrossLibrarySources(t *testing.T) {
+	database := openScannerTestDB(t)
+	logger := newScannerTestLogger()
+
+	primaryPath := t.TempDir()
+	extraPath := t.TempDir()
+	if err := os.WriteFile(filepath.Join(primaryPath, "primary.epub"), []byte("primary"), 0o644); err != nil {
+		t.Fatalf("write primary book: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(extraPath, "extra.pdf"), []byte("extra"), 0o644); err != nil {
+		t.Fatalf("write extra book: %v", err)
+	}
+
+	lib := insertScannerTestLibrary(t, database, model.Library{
+		ID:           uuid.New().String(),
+		Name:         "Multi Source Books",
+		Type:         model.LibraryTypeBook,
+		Path:         primaryPath,
+		ScanMode:     "manual",
+		Writable:     false,
+		ImportPolicy: model.ImportReference,
+	})
+	insertScannerTestLibrarySource(t, database, lib.ID, primaryPath, true)
+	insertScannerTestLibrarySource(t, database, lib.ID, extraPath, false)
+
+	sc := New(database, logger, nil)
+	if err := sc.ScanLibrary(lib); err != nil {
+		t.Fatalf("scan multi-source library: %v", err)
+	}
+
+	var books int
+	if err := database.QueryRow("SELECT COUNT(*) FROM books WHERE library_id = ?", lib.ID).Scan(&books); err != nil {
+		t.Fatalf("count books: %v", err)
+	}
+	if books != 2 {
+		t.Fatalf("expected 2 scanned books across sources, got %d", books)
+	}
+}
+
 func TestParseEpubOPFMetadataExtractsTitleISBNAndAuthor(t *testing.T) {
 	title, isbn, author := parseEpubOPFMetadata([]byte(`
 		<package xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -452,6 +491,33 @@ func insertScannerTestLibrary(t *testing.T, database *sql.DB, lib model.Library)
 	}
 
 	return lib
+}
+
+func insertScannerTestLibrarySource(t *testing.T, database *sql.DB, libraryID, path string, primary bool) {
+	t.Helper()
+
+	isPrimary := 0
+	if primary {
+		isPrimary = 1
+	}
+	_, err := database.Exec(
+		`INSERT INTO library_sources (
+			id, library_id, path, mode, writable, import_policy, watch_enabled, is_primary, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		uuid.New().String(),
+		libraryID,
+		path,
+		"watch_folder",
+		false,
+		model.ImportReference,
+		true,
+		isPrimary,
+		db.Now(),
+		db.Now(),
+	)
+	if err != nil {
+		t.Fatalf("insert library source: %v", err)
+	}
 }
 
 func waitForScannerLibraryJob(t *testing.T, database *sql.DB, libraryID string, expected model.JobStatus) (string, string) {

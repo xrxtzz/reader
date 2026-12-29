@@ -79,17 +79,6 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	libRows, err := s.db.Query("SELECT id FROM libraries")
-	if err == nil {
-		defer libRows.Close()
-		for libRows.Next() {
-			var libID string
-			if libRows.Scan(&libID) == nil {
-				s.db.Exec("INSERT OR IGNORE INTO library_access (user_id, library_id) VALUES (?, ?)", user.ID, libID)
-			}
-		}
-	}
-
 	writeJSON(w, http.StatusCreated, user)
 }
 

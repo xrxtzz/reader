@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,10 +76,17 @@ func (w *Watcher) WatchAllLibraries() {
 		if lib.ScanMode != "auto" {
 			continue
 		}
-		if err := w.watchPathRecursive(lib.Path); err != nil {
-			w.log.Warn("watcher: failed to watch", "path", lib.Path, "error", err)
-		} else {
-			w.log.Info("watching library", "name", lib.Name, "path", lib.Path)
+		roots, err := w.scanner.libraryScanRoots(lib)
+		if err != nil {
+			w.log.Warn("watcher: failed to resolve library sources", "library", lib.Name, "error", err)
+			continue
+		}
+		for _, root := range roots {
+			if err := w.watchPathRecursive(root); err != nil {
+				w.log.Warn("watcher: failed to watch", "path", root, "error", err)
+			} else {
+				w.log.Info("watching library", "name", lib.Name, "path", root)
+			}
 		}
 	}
 }
@@ -157,6 +165,11 @@ func (w *Watcher) queueLibraryRescan(lib model.Library, filePath string) {
 }
 
 func (w *Watcher) findLibraryContaining(filePath string) (*model.Library, error) {
+	abs, err := filepath.Abs(filePath)
+	if err != nil {
+		return nil, err
+	}
+
 	rows, err := w.db.Query("SELECT " + model.LibrarySelectColumns + " FROM libraries")
 	if err != nil {
 		return nil, err
@@ -171,18 +184,22 @@ func (w *Watcher) findLibraryContaining(filePath string) (*model.Library, error)
 		if lib.ScanMode != "auto" {
 			continue
 		}
-		abs, err := filepath.Abs(filePath)
+		roots, err := w.scanner.libraryScanRoots(lib)
 		if err != nil {
-			continue
+			if strings.TrimSpace(lib.Path) == "" {
+				continue
+			}
+			roots = []string{lib.Path}
 		}
-		libAbs, err := filepath.Abs(lib.Path)
-		if err != nil {
-			continue
+		for _, root := range roots {
+			libAbs, err := filepath.Abs(root)
+			if err != nil {
+				continue
+			}
+			if storage.IsWithinRoot(abs, libAbs) {
+				return &lib, nil
+			}
 		}
-		if !storage.IsWithinRoot(abs, libAbs) {
-			continue
-		}
-		return &lib, nil
 	}
 	return nil, rows.Err()
 }

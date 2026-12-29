@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/xrxtzz/reader/internal/auth"
 	"github.com/xrxtzz/reader/internal/db"
 	"github.com/xrxtzz/reader/internal/metadata"
 	"github.com/xrxtzz/reader/internal/model"
@@ -20,6 +22,11 @@ import (
 const metadataRefreshTimeout = 30 * time.Second
 
 func (s *Server) handleRefreshBookMetadata(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
 	if s.metadata == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"metadata service not configured"})
 		return
@@ -79,6 +86,11 @@ func (s *Server) handleRefreshBookMetadata(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleRefreshMangaMetadata(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
 	if s.metadata == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"metadata service not configured"})
 		return
@@ -139,6 +151,11 @@ func (s *Server) handleRefreshMangaMetadata(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleRefreshPaperMetadata(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
 	if s.metadata == nil {
 		writeJSON(w, http.StatusServiceUnavailable, errorResponse{"metadata service not configured"})
 		return
@@ -238,46 +255,53 @@ func (s *Server) refreshBookMetadata(jobID string, id string) error {
 	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
 		Stage:    model.JobStageApplyingMetadata,
 		Progress: 0.8,
-		Message:  fmt.Sprintf("Applying metadata from %s", meta.Source),
+		Message:  fmt.Sprintf("Applying metadata from %s using %s policy", meta.Source, lib.MetadataApplyPolicy),
 	}); err != nil && s.log != nil {
 		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
-	coverPath := s.storeMetadataCover(ctx, lib.Type, id, currentCoverPath.String, meta.CoverURL)
+	coverPath := ""
+	if lib.MetadataApplyPolicy == model.MetadataApplyOverwriteUnlocked || strings.TrimSpace(currentCoverPath.String) == "" {
+		coverPath = s.storeMetadataCover(ctx, lib.Type, id, currentCoverPath.String, meta.CoverURL)
+	}
+	overwritePolicy := string(model.MetadataApplyOverwriteUnlocked)
+	policy := string(lib.MetadataApplyPolicy)
 
 	_, err = s.db.Exec(`UPDATE books SET
-		title = CASE WHEN ? != '' THEN ? ELSE title END,
-		author = CASE WHEN ? != '' THEN ? ELSE author END,
-		publisher = CASE WHEN ? != '' THEN ? ELSE publisher END,
-		isbn = CASE WHEN ? != '' THEN ? ELSE isbn END,
-		description = CASE WHEN ? != '' THEN ? ELSE description END,
-		language = CASE WHEN ? != '' THEN ? ELSE language END,
-		publish_date = CASE WHEN ? != '' THEN ? ELSE publish_date END,
-		page_count = CASE WHEN ? > 0 THEN ? ELSE page_count END,
-		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
-		metadata_ref = CASE WHEN ? != '' THEN ? ELSE metadata_ref END,
-		rating_average = CASE WHEN ? > 0 THEN ? ELSE rating_average END,
-		rating_count = CASE WHEN ? > 0 THEN ? ELSE rating_count END,
-		metadata_source = ?,
+		title = CASE WHEN ? != '' AND (? = ? OR COALESCE(title, '') = '') THEN ? ELSE title END,
+		author = CASE WHEN ? != '' AND (? = ? OR COALESCE(author, '') = '') THEN ? ELSE author END,
+		publisher = CASE WHEN ? != '' AND (? = ? OR COALESCE(publisher, '') = '') THEN ? ELSE publisher END,
+		isbn = CASE WHEN ? != '' AND (? = ? OR COALESCE(isbn, '') = '') THEN ? ELSE isbn END,
+		description = CASE WHEN ? != '' AND (? = ? OR COALESCE(description, '') = '') THEN ? ELSE description END,
+		language = CASE WHEN ? != '' AND (? = ? OR COALESCE(language, '') = '') THEN ? ELSE language END,
+		publish_date = CASE WHEN ? != '' AND (? = ? OR COALESCE(publish_date, '') = '') THEN ? ELSE publish_date END,
+		page_count = CASE WHEN ? > 0 AND (? = ? OR COALESCE(page_count, 0) = 0) THEN ? ELSE page_count END,
+		cover_path = CASE WHEN ? != '' AND (? = ? OR COALESCE(cover_path, '') = '') THEN ? ELSE cover_path END,
+		metadata_ref = CASE WHEN ? != '' AND (? = ? OR COALESCE(metadata_ref, '') = '') THEN ? ELSE metadata_ref END,
+		rating_average = CASE WHEN ? > 0 AND (? = ? OR COALESCE(rating_average, 0) = 0) THEN ? ELSE rating_average END,
+		rating_count = CASE WHEN ? > 0 AND (? = ? OR COALESCE(rating_count, 0) = 0) THEN ? ELSE rating_count END,
+		metadata_source = CASE WHEN ? != '' AND (? = ? OR COALESCE(metadata_source, '') = '') THEN ? ELSE metadata_source END,
 		updated_at = ?
 		WHERE id = ?`,
-		meta.Title, meta.Title,
-		meta.Author, meta.Author,
-		meta.Publisher, meta.Publisher,
-		meta.ISBN, meta.ISBN,
-		meta.Description, meta.Description,
-		meta.Language, meta.Language,
-		meta.PublishDate, meta.PublishDate,
-		meta.PageCount, meta.PageCount,
-		coverPath, coverPath,
-		meta.ExternalID, meta.ExternalID,
-		meta.RatingAverage, meta.RatingAverage,
-		meta.RatingCount, meta.RatingCount,
-		meta.Source, db.Now(), id,
+		meta.Title, policy, overwritePolicy, meta.Title,
+		meta.Author, policy, overwritePolicy, meta.Author,
+		meta.Publisher, policy, overwritePolicy, meta.Publisher,
+		meta.ISBN, policy, overwritePolicy, meta.ISBN,
+		meta.Description, policy, overwritePolicy, meta.Description,
+		meta.Language, policy, overwritePolicy, meta.Language,
+		meta.PublishDate, policy, overwritePolicy, meta.PublishDate,
+		meta.PageCount, policy, overwritePolicy, meta.PageCount,
+		coverPath, policy, overwritePolicy, coverPath,
+		meta.ExternalID, policy, overwritePolicy, meta.ExternalID,
+		meta.RatingAverage, policy, overwritePolicy, meta.RatingAverage,
+		meta.RatingCount, policy, overwritePolicy, meta.RatingCount,
+		meta.Source, policy, overwritePolicy, meta.Source,
+		db.Now(), id,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update metadata: %w", err)
 	}
 
+	s.reindexBook(id)
 	return nil
 }
 
@@ -321,36 +345,43 @@ func (s *Server) refreshMangaMetadata(jobID string, id string) error {
 	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
 		Stage:    model.JobStageApplyingMetadata,
 		Progress: 0.8,
-		Message:  fmt.Sprintf("Applying metadata from %s", meta.Source),
+		Message:  fmt.Sprintf("Applying metadata from %s using %s policy", meta.Source, lib.MetadataApplyPolicy),
 	}); err != nil && s.log != nil {
 		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
-	coverPath := s.storeMetadataCover(ctx, lib.Type, id, currentCoverPath.String, meta.CoverURL)
+	coverPath := ""
+	if lib.MetadataApplyPolicy == model.MetadataApplyOverwriteUnlocked || strings.TrimSpace(currentCoverPath.String) == "" {
+		coverPath = s.storeMetadataCover(ctx, lib.Type, id, currentCoverPath.String, meta.CoverURL)
+	}
+	overwritePolicy := string(model.MetadataApplyOverwriteUnlocked)
+	policy := string(lib.MetadataApplyPolicy)
 
 	_, err = s.db.Exec(`UPDATE manga_series SET
-		title = CASE WHEN ? != '' THEN ? ELSE title END,
-		title_original = CASE WHEN ? != '' THEN ? ELSE title_original END,
-		author = CASE WHEN ? != '' THEN ? ELSE author END,
-		artist = CASE WHEN ? != '' THEN ? ELSE artist END,
-		description = CASE WHEN ? != '' THEN ? ELSE description END,
-		status = CASE WHEN ? != '' THEN ? ELSE status END,
-		cover_path = CASE WHEN ? != '' THEN ? ELSE cover_path END,
-		metadata_source = ?,
+		title = CASE WHEN ? != '' AND (? = ? OR COALESCE(title, '') = '') THEN ? ELSE title END,
+		title_original = CASE WHEN ? != '' AND (? = ? OR COALESCE(title_original, '') = '') THEN ? ELSE title_original END,
+		author = CASE WHEN ? != '' AND (? = ? OR COALESCE(author, '') = '') THEN ? ELSE author END,
+		artist = CASE WHEN ? != '' AND (? = ? OR COALESCE(artist, '') = '') THEN ? ELSE artist END,
+		description = CASE WHEN ? != '' AND (? = ? OR COALESCE(description, '') = '') THEN ? ELSE description END,
+		status = CASE WHEN ? != '' AND (? = ? OR COALESCE(status, '') = '') THEN ? ELSE status END,
+		cover_path = CASE WHEN ? != '' AND (? = ? OR COALESCE(cover_path, '') = '') THEN ? ELSE cover_path END,
+		metadata_source = CASE WHEN ? != '' AND (? = ? OR COALESCE(metadata_source, '') = '') THEN ? ELSE metadata_source END,
 		updated_at = ?
 		WHERE id = ?`,
-		meta.Title, meta.Title,
-		meta.TitleOriginal, meta.TitleOriginal,
-		meta.Author, meta.Author,
-		meta.Artist, meta.Artist,
-		meta.Description, meta.Description,
-		meta.Status, meta.Status,
-		coverPath, coverPath,
-		meta.Source, db.Now(), id,
+		meta.Title, policy, overwritePolicy, meta.Title,
+		meta.TitleOriginal, policy, overwritePolicy, meta.TitleOriginal,
+		meta.Author, policy, overwritePolicy, meta.Author,
+		meta.Artist, policy, overwritePolicy, meta.Artist,
+		meta.Description, policy, overwritePolicy, meta.Description,
+		meta.Status, policy, overwritePolicy, meta.Status,
+		coverPath, policy, overwritePolicy, coverPath,
+		meta.Source, policy, overwritePolicy, meta.Source,
+		db.Now(), id,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update metadata: %w", err)
 	}
 
+	s.reindexManga(id)
 	return nil
 }
 
@@ -390,10 +421,12 @@ func (s *Server) refreshPaperMetadata(jobID string, id string) error {
 	if err := s.setJobState(jobID, model.JobStatusRunning, model.JobRuntimeDetails{
 		Stage:    model.JobStageApplyingMetadata,
 		Progress: 0.8,
-		Message:  fmt.Sprintf("Applying metadata from %s", meta.Source),
+		Message:  fmt.Sprintf("Applying metadata from %s using %s policy", meta.Source, lib.MetadataApplyPolicy),
 	}); err != nil && s.log != nil {
 		s.log.Error("failed to update metadata refresh stage", "job_id", jobID, "error", err)
 	}
+	overwritePolicy := string(model.MetadataApplyOverwriteUnlocked)
+	policy := string(lib.MetadataApplyPolicy)
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -402,31 +435,40 @@ func (s *Server) refreshPaperMetadata(jobID string, id string) error {
 	defer tx.Rollback()
 
 	_, err = tx.Exec(`UPDATE papers SET
-		title = CASE WHEN ? != '' THEN ? ELSE title END,
-		abstract = CASE WHEN ? != '' THEN ? ELSE abstract END,
-		doi = CASE WHEN ? != '' THEN ? ELSE doi END,
-		arxiv_id = CASE WHEN ? != '' THEN ? ELSE arxiv_id END,
-		year = CASE WHEN ? > 0 THEN ? ELSE year END,
-		venue = CASE WHEN ? != '' THEN ? ELSE venue END,
-		metadata_source = ?,
+		title = CASE WHEN ? != '' AND (? = ? OR COALESCE(title, '') = '') THEN ? ELSE title END,
+		abstract = CASE WHEN ? != '' AND (? = ? OR COALESCE(abstract, '') = '') THEN ? ELSE abstract END,
+		doi = CASE WHEN ? != '' AND (? = ? OR COALESCE(doi, '') = '') THEN ? ELSE doi END,
+		arxiv_id = CASE WHEN ? != '' AND (? = ? OR COALESCE(arxiv_id, '') = '') THEN ? ELSE arxiv_id END,
+		year = CASE WHEN ? > 0 AND (? = ? OR COALESCE(year, 0) = 0) THEN ? ELSE year END,
+		venue = CASE WHEN ? != '' AND (? = ? OR COALESCE(venue, '') = '') THEN ? ELSE venue END,
+		metadata_source = CASE WHEN ? != '' AND (? = ? OR COALESCE(metadata_source, '') = '') THEN ? ELSE metadata_source END,
 		updated_at = ?
 		WHERE id = ?`,
-		meta.Title, meta.Title,
-		meta.Abstract, meta.Abstract,
-		meta.DOI, meta.DOI,
-		meta.ArxivID, meta.ArxivID,
-		meta.Year, meta.Year,
-		meta.Venue, meta.Venue,
-		meta.Source, db.Now(), id,
+		meta.Title, policy, overwritePolicy, meta.Title,
+		meta.Abstract, policy, overwritePolicy, meta.Abstract,
+		meta.DOI, policy, overwritePolicy, meta.DOI,
+		meta.ArxivID, policy, overwritePolicy, meta.ArxivID,
+		meta.Year, policy, overwritePolicy, meta.Year,
+		meta.Venue, policy, overwritePolicy, meta.Venue,
+		meta.Source, policy, overwritePolicy, meta.Source,
+		db.Now(), id,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update metadata: %w", err)
 	}
 
-	if _, err := tx.Exec("DELETE FROM paper_authors WHERE paper_id = ?", id); err != nil {
-		return fmt.Errorf("failed to clear paper authors: %w", err)
+	shouldReplaceAuthors := lib.MetadataApplyPolicy == model.MetadataApplyOverwriteUnlocked
+	if !shouldReplaceAuthors && len(meta.Authors) > 0 {
+		var existingAuthors int
+		if err := tx.QueryRow("SELECT COUNT(*) FROM paper_authors WHERE paper_id = ?", id).Scan(&existingAuthors); err != nil {
+			return fmt.Errorf("failed to count paper authors: %w", err)
+		}
+		shouldReplaceAuthors = existingAuthors == 0
 	}
-	if len(meta.Authors) > 0 {
+	if shouldReplaceAuthors {
+		if _, err := tx.Exec("DELETE FROM paper_authors WHERE paper_id = ?", id); err != nil {
+			return fmt.Errorf("failed to clear paper authors: %w", err)
+		}
 		for i, a := range meta.Authors {
 			if _, err := tx.Exec("INSERT INTO paper_authors (id, paper_id, name, affiliation, position) VALUES (?, ?, ?, ?, ?)",
 				uuid.New().String(), id, a.Name, a.Affiliation, i); err != nil {
@@ -439,6 +481,7 @@ func (s *Server) refreshPaperMetadata(jobID string, id string) error {
 		return fmt.Errorf("failed to commit metadata update: %w", err)
 	}
 
+	s.reindexPaper(id)
 	return nil
 }
 

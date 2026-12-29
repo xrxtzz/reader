@@ -205,6 +205,7 @@ func (s *Server) handleBatchGetProgress(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	q := r.URL.Query().Get("q")
 	if q == "" {
 		writeJSON(w, http.StatusBadRequest, errorResponse{"query parameter 'q' is required"})
@@ -240,6 +241,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if results == nil {
 		results = []search.SearchResult{}
 	}
+	if claims.Role != "admin" {
+		results = s.filterAccessibleSearchResults(claims.UserID, results)
+		total = len(results)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"query":   q,
@@ -248,6 +253,39 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		"page":    page,
 		"limit":   limit,
 	})
+}
+
+func (s *Server) filterAccessibleSearchResults(userID string, results []search.SearchResult) []search.SearchResult {
+	if len(results) == 0 {
+		return results
+	}
+
+	filtered := make([]search.SearchResult, 0, len(results))
+	for _, result := range results {
+		libraryID, ok := s.searchResultLibraryID(result)
+		if ok && s.userCanAccessLibrary(userID, libraryID) {
+			filtered = append(filtered, result)
+		}
+	}
+	return filtered
+}
+
+func (s *Server) searchResultLibraryID(result search.SearchResult) (string, bool) {
+	var table string
+	switch result.Type {
+	case search.DocTypeBook:
+		table = "books"
+	case search.DocTypeManga:
+		table = "manga_series"
+	case search.DocTypePaper:
+		table = "papers"
+	default:
+		return "", false
+	}
+
+	var libraryID string
+	err := s.db.QueryRow("SELECT library_id FROM "+table+" WHERE id = ?", result.ID).Scan(&libraryID)
+	return libraryID, err == nil
 }
 
 func (s *Server) handleOPDSCatalog(w http.ResponseWriter, r *http.Request) {
@@ -266,7 +304,7 @@ func (s *Server) handleOPDSCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := s.db.Query(
-		"SELECT id, title, author, description, format, isbn, updated_at FROM books WHERE library_id IN (SELECT library_id FROM library_access WHERE user_id = ?) ORDER BY title ASC",
+		"SELECT id, title, author, description, format, isbn, updated_at FROM books WHERE "+libraryAccessCondition("library_id")+" ORDER BY title ASC",
 		user.ID,
 	)
 	if err != nil {

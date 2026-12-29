@@ -49,7 +49,7 @@ func (s *Server) handleListManga(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "%"+search+"%")
 	}
 	if claims.Role != "admin" {
-		conditions = append(conditions, "s.library_id IN (SELECT library_id FROM library_access WHERE user_id = ?)")
+		conditions = append(conditions, libraryAccessCondition("s.library_id"))
 		args = append(args, claims.UserID)
 	}
 	if len(conditions) > 0 {
@@ -92,6 +92,7 @@ func (s *Server) handleListManga(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetManga(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	var ms model.MangaSeries
@@ -105,6 +106,10 @@ func (s *Server) handleGetManga(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, errorResponse{"manga not found"})
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, ms.LibraryID) {
+		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
 		return
 	}
 	if coverPath.Valid {
@@ -136,7 +141,18 @@ func (s *Server) handleGetManga(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateManga(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
 	id := chi.URLParam(r, "id")
+	var libraryID string
+	if err := s.db.QueryRow("SELECT library_id FROM manga_series WHERE id = ?", id).Scan(&libraryID); err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"manga not found"})
+		return
+	}
 
 	var req struct {
 		Title          *string `json:"title"`
@@ -207,16 +223,23 @@ func (s *Server) handleUpdateManga(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.reindexManga(id)
 	s.handleGetManga(w, r)
 }
 
 func (s *Server) handleMangaCover(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	var coverPath sql.NullString
-	err := s.db.QueryRow("SELECT cover_path FROM manga_series WHERE id = ?", id).Scan(&coverPath)
+	var libraryID string
+	err := s.db.QueryRow("SELECT cover_path, library_id FROM manga_series WHERE id = ?", id).Scan(&coverPath, &libraryID)
 	if err != nil || !coverPath.Valid {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -224,12 +247,23 @@ func (s *Server) handleMangaCover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMangaPages(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	chapterID := chi.URLParam(r, "chapterId")
 
-	var sourceType, sourcePath string
-	err := s.db.QueryRow("SELECT source_type, source_path FROM manga_chapters WHERE id = ?", chapterID).Scan(&sourceType, &sourcePath)
+	var sourceType, sourcePath, libraryID string
+	err := s.db.QueryRow(
+		`SELECT c.source_type, c.source_path, s.library_id
+		 FROM manga_chapters c
+		 JOIN manga_series s ON s.id = c.series_id
+		 WHERE c.id = ?`,
+		chapterID,
+	).Scan(&sourceType, &sourcePath, &libraryID)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, errorResponse{"chapter not found"})
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
 		return
 	}
 
@@ -252,6 +286,7 @@ func (s *Server) handleMangaPages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMangaPage(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	chapterID := chi.URLParam(r, "chapterId")
 	pageNum, err := strconv.Atoi(chi.URLParam(r, "pageNum"))
 	if err != nil || pageNum < 0 {
@@ -259,10 +294,20 @@ func (s *Server) handleMangaPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var sourceType, sourcePath string
-	err = s.db.QueryRow("SELECT source_type, source_path FROM manga_chapters WHERE id = ?", chapterID).Scan(&sourceType, &sourcePath)
+	var sourceType, sourcePath, libraryID string
+	err = s.db.QueryRow(
+		`SELECT c.source_type, c.source_path, s.library_id
+		 FROM manga_chapters c
+		 JOIN manga_series s ON s.id = c.series_id
+		 WHERE c.id = ?`,
+		chapterID,
+	).Scan(&sourceType, &sourcePath, &libraryID)
 	if err != nil {
 		http.Error(w, "chapter not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 

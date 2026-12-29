@@ -58,7 +58,7 @@ func (s *Server) handleListBooks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if claims.Role != "admin" {
-		conditions = append(conditions, "library_id IN (SELECT library_id FROM library_access WHERE user_id = ?)")
+		conditions = append(conditions, libraryAccessCondition("library_id"))
 		args = append(args, claims.UserID)
 		countArgs = append(countArgs, claims.UserID)
 	}
@@ -115,6 +115,7 @@ func (s *Server) handleListBooks(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetBook(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	var b model.Book
@@ -133,6 +134,10 @@ func (s *Server) handleGetBook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errorResponse{"book not found"})
 		return
 	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, b.LibraryID) {
+		writeJSON(w, http.StatusForbidden, errorResponse{"forbidden"})
+		return
+	}
 	if coverPath.Valid {
 		b.CoverURL = fmt.Sprintf("/api/v1/books/%s/cover", b.ID)
 	}
@@ -141,7 +146,18 @@ func (s *Server) handleGetBook(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateBook(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
+	if claims.Role != "admin" {
+		writeJSON(w, http.StatusForbidden, errorResponse{"admin only"})
+		return
+	}
+
 	id := chi.URLParam(r, "id")
+	var libraryID string
+	if err := s.db.QueryRow("SELECT library_id FROM books WHERE id = ?", id).Scan(&libraryID); err != nil {
+		writeJSON(w, http.StatusNotFound, errorResponse{"book not found"})
+		return
+	}
 
 	var req struct {
 		Title          *string `json:"title"`
@@ -217,16 +233,23 @@ func (s *Server) handleUpdateBook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.reindexBook(id)
 	s.handleGetBook(w, r)
 }
 
 func (s *Server) handleBookCover(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
 	var coverPath sql.NullString
-	err := s.db.QueryRow("SELECT cover_path FROM books WHERE id = ?", id).Scan(&coverPath)
+	var libraryID string
+	err := s.db.QueryRow("SELECT cover_path, library_id FROM books WHERE id = ?", id).Scan(&coverPath, &libraryID)
 	if err != nil || !coverPath.Valid {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -234,12 +257,17 @@ func (s *Server) handleBookCover(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBookFile(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
-	var filePath, title, format string
-	err := s.db.QueryRow("SELECT file_path, title, format FROM books WHERE id = ?", id).Scan(&filePath, &title, &format)
+	var filePath, title, format, libraryID string
+	err := s.db.QueryRow("SELECT file_path, title, format, library_id FROM books WHERE id = ?", id).Scan(&filePath, &title, &format, &libraryID)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
@@ -257,12 +285,17 @@ func (s *Server) handleBookFile(w http.ResponseWriter, r *http.Request) {
 
 // handleBookStream serves the book file inline for in-browser reading (no Content-Disposition download).
 func (s *Server) handleBookStream(w http.ResponseWriter, r *http.Request) {
+	claims := auth.UserFromContext(r.Context())
 	id := chi.URLParam(r, "id")
 
-	var filePath, format string
-	err := s.db.QueryRow("SELECT file_path, format FROM books WHERE id = ?", id).Scan(&filePath, &format)
+	var filePath, format, libraryID string
+	err := s.db.QueryRow("SELECT file_path, format, library_id FROM books WHERE id = ?", id).Scan(&filePath, &format, &libraryID)
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if claims.Role != "admin" && !s.userCanAccessLibrary(claims.UserID, libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 

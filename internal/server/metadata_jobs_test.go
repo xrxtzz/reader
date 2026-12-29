@@ -178,6 +178,56 @@ func TestRefreshBookMetadataQueuesJobAndUpdatesRecord(t *testing.T) {
 	}
 }
 
+func TestRefreshBookMetadataFillMissingPolicyPreservesExistingFields(t *testing.T) {
+	srv, database, token := newMetadataRefreshTestServer(t)
+	libraryID := insertTestLibrary(t, database, model.LibraryTypeBook)
+	if _, err := database.Exec("UPDATE libraries SET metadata_apply_policy = ? WHERE id = ?", model.MetadataApplyFillMissing, libraryID); err != nil {
+		t.Fatalf("update library metadata policy: %v", err)
+	}
+
+	bookID := uuid.New().String()
+	if _, err := database.Exec(
+		"INSERT INTO books (id, library_id, title, author, publisher, format, file_path) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		bookID, libraryID, "Existing Title", "", "Existing Publisher", "epub", "/tmp/book.epub",
+	); err != nil {
+		t.Fatalf("insert book: %v", err)
+	}
+
+	srv.metadata.RegisterBookProvider(&testBookProvider{
+		name: "test_book",
+		result: &metadata.BookMetadata{
+			Title:     "Provider Title",
+			Author:    "Provider Author",
+			Publisher: "Provider Publisher",
+			ISBN:      "9781234567890",
+		},
+	})
+
+	resp := performJSONRequest(t, srv, token, http.MethodPost, "/api/v1/books/"+bookID+"/metadata/refresh", nil)
+	if resp.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", resp.Code, resp.Body.String())
+	}
+	var ack struct {
+		JobID string `json:"job_id"`
+	}
+	decodeJSONResponse(t, resp, &ack)
+	waitForJobStatus(t, database, ack.JobID, model.JobStatusSucceeded)
+
+	var title, author, publisher, isbn string
+	if err := database.QueryRow(
+		"SELECT title, author, publisher, COALESCE(isbn, '') FROM books WHERE id = ?",
+		bookID,
+	).Scan(&title, &author, &publisher, &isbn); err != nil {
+		t.Fatalf("query updated book: %v", err)
+	}
+	if title != "Existing Title" || publisher != "Existing Publisher" {
+		t.Fatalf("expected existing fields to be preserved, got title=%q publisher=%q", title, publisher)
+	}
+	if author != "Provider Author" || isbn != "9781234567890" {
+		t.Fatalf("expected missing fields to be filled, got author=%q isbn=%q", author, isbn)
+	}
+}
+
 func TestRefreshBookMetadataUsesSeparateImageProviderOrder(t *testing.T) {
 	srv, database, token := newMetadataRefreshTestServer(t)
 	bookLibraryID := uuid.New().String()
@@ -474,6 +524,9 @@ func waitForJobStatus(t *testing.T, database *sql.DB, jobID string, expected mod
 			t.Fatalf("query job %q: %v", jobID, err)
 		}
 		if status == string(expected) {
+			if expected == model.JobStatusSucceeded {
+				waitForNoQueuedOrRunningJobs(t, database)
+			}
 			return
 		}
 		if status == string(model.JobStatusFailed) {
@@ -481,6 +534,29 @@ func waitForJobStatus(t *testing.T, database *sql.DB, jobID string, expected mod
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for job %q to reach %q, last status=%q", jobID, expected, status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func waitForNoQueuedOrRunningJobs(t *testing.T, database *sql.DB) {
+	t.Helper()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var active int
+		if err := database.QueryRow(
+			"SELECT COUNT(*) FROM jobs WHERE status IN (?, ?)",
+			model.JobStatusQueued,
+			model.JobStatusRunning,
+		).Scan(&active); err != nil {
+			t.Fatalf("count active jobs: %v", err)
+		}
+		if active == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for queued/running jobs to drain, active=%d", active)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
